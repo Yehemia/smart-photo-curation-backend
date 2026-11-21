@@ -221,13 +221,15 @@ smart-photo-curation-backend/
 │       │   └── expression_classifier.onnx
 │       │
 │       ├── Dockerfile
-│       └── requirements.txt
+│       ├── pyproject.toml
+│       └── uv.lock
 │
 ├── docker/
 │   └── docker-compose.yml
 │
 ├── docs/
 ├── pyproject.toml
+├── uv.lock
 ├── vercel.json
 └── README.md
 ```
@@ -745,7 +747,8 @@ apps/worker/
 │   └── expression_classifier.onnx
 │
 ├── Dockerfile
-└── requirements.txt
+├── pyproject.toml
+└── uv.lock
 ```
 
 **Ketentuan:**
@@ -762,17 +765,19 @@ apps/worker/
 Contoh konsep Dockerfile:
 
 ```
-FROM python:3.11-slim
+FROM python:3.12-slim
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-dev
 
 COPY app/ ./app/
 COPY models/ ./models/
 
-CMD ["celery", "-A", "app.celery_app", "worker", "--loglevel=info"]
+ENV PATH="/app/.venv/bin:$PATH"
+CMD ["celery", "-A", "app.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=1"]
 ```
 
 Folder `models/` harus sudah berisi model yang diambil dari repository model sebelum Docker image dibangun.
@@ -885,7 +890,7 @@ Di dalam repository `smart-photo-curation-backend`, Vercel memisahkan deployment
    [project]
    name = "smart-photo-curation-backend"
    version = "0.1.0"
-   requires-python = ">=3.11"
+   requires-python = ">=3.12"
    dependencies = [
        "fastapi",
        "sqlalchemy",
@@ -915,7 +920,7 @@ Di dalam repository `smart-photo-curation-backend`, Vercel memisahkan deployment
      }
    }
    ```
-   Karena properti `"root": "apps/worker/"` menjadi **Docker build context** pada Vercel Daemons, seluruh kode, `requirements.txt`, dan folder `models/` yang dibutuhkan worker berada secara mandiri (*self-contained*) di dalam `apps/worker/`.
+   Karena properti `"root": "apps/worker/"` menjadi **Docker build context** pada Vercel Daemons, seluruh kode, `pyproject.toml`, `uv.lock`, dan folder `models/` yang dibutuhkan worker berada secara mandiri (*self-contained*) di dalam `apps/worker/`.
 
 **Vercel Functions**
 
