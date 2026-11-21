@@ -1,0 +1,32 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: development
+      REDIS_URL: redis://redis:6379/0
+    env_file:
+      - path: ../.env
+        required: false
+    depends_on:
+      - redis
+
+  worker:
+    build:
+      context: ../apps/worker
+      dockerfile: Dockerfile
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    env_file:
+      - path: ../.env
+        required: false
+    depends_on:
+      - redis

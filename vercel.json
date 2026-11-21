@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "daemons": {
+    "celery-worker": {
+      "root": "apps/worker/",
+      "entrypoint": "Dockerfile",
+      "instances": {
+        "sin1": 1
+      }
+    }
+  }
+}

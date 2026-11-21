@@ -48,3 +48,9 @@ venv.bak/
 # OS files
 .DS_Store
 Thumbs.db
+
+# ML model binaries (retrieved from smart-photo-curation-models during build)
+apps/worker/models/*.onnx
+
+# Testing
+.pytest_cache/
