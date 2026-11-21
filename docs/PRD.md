@@ -142,33 +142,34 @@ Fitur yang tidak termasuk dalam ruang lingkup:
 
 1. Pengguna melakukan registrasi atau login.  
 2. Pengguna membuat project atau sesi pemotretan.  
-3. Pengguna mengunggah beberapa foto.  
-4. Sistem menyimpan foto asli ke Cloudflare R2.  
-5. Sistem menyimpan metadata foto ke database.  
-6. Sistem membuat processing job dan memasukkannya ke queue.  
-7. Background worker mengambil job dan menjalankan pipeline Computer Vision.  
-8. Sistem menyimpan hasil deteksi wajah dan klasifikasi ekspresi.  
-9. Pengguna membuka galeri untuk melihat hasil analisis.  
+3. Pengguna memilih dan mengunggah banyak foto sekaligus menggunakan mekanisme batch presigned URL.  
+4. Sistem menyimpan foto asli langsung ke Cloudflare R2.  
+5. Sistem mengonfirmasi batch upload dan menyimpan metadata foto ke database.  
+6. Sistem membuat processing job untuk setiap foto dan memasukkannya ke queue.  
+7. Background worker mengambil job, membuat thumbnail WebP, dan menjalankan pipeline Computer Vision.  
+8. Sistem menyimpan lokasi thumbnail WebP, hasil deteksi wajah, dan klasifikasi ekspresi.  
+9. Pengguna membuka galeri (dengan tampilan grid thumbnail WebP yang ringan) untuk melihat hasil analisis.  
 10. Pengguna melakukan filter dan meninjau foto.  
 11. Pengguna menentukan status setiap foto.  
-12. Pengguna mengekspor foto yang berstatus Keep dalam bentuk ZIP.
+12. Pengguna mengekspor foto asli yang berstatus Keep dalam bentuk ZIP.
 
 ### **4.2 Photo Processing Workflow**
 
-Setiap foto diproses secara independen melalui queue processing.
+Setiap foto diproses secara independen melalui queue processing dalam satu siklus unduh di memori (RAM) worker.
 
 Urutan pemrosesan:
 
 1. Worker mengambil job dari Redis.  
-2. Worker mengambil foto dari Cloudflare R2.  
-3. Sistem melakukan preprocessing gambar.  
-4. Face Detection mendeteksi satu atau beberapa wajah.  
-5. Sistem menghasilkan bounding box setiap wajah.  
-6. Setiap wajah dipotong berdasarkan bounding box.  
-7. Hasil crop diproses oleh Facial Expression Classification Model.  
-8. Sistem menghasilkan label ekspresi dan confidence score.  
-9. Hasil analisis disimpan ke database.  
-10. Status pemrosesan foto diperbarui menjadi Completed.
+2. Worker mengunduh foto asli satu kali dari Cloudflare R2 ke memori (RAM).  
+3. Worker membuat thumbnail berformat WebP dari gambar di memori dan mengunggahnya ke Cloudflare R2 (`thumbnails/{photo_id}.webp`).  
+4. Sistem melakukan preprocessing gambar dari memori yang sama.  
+5. Face Detection mendeteksi satu atau beberapa wajah.  
+6. Sistem menghasilkan bounding box setiap wajah.  
+7. Setiap wajah dipotong berdasarkan bounding box di memori.  
+8. Hasil crop diproses oleh Facial Expression Classification Model.  
+9. Sistem menghasilkan label ekspresi dan confidence score.  
+10. Lokasi thumbnail (`thumbnail_key`) dan hasil analisis disimpan ke database.  
+11. Status pemrosesan foto diperbarui menjadi Completed.
 
 Apabila foto tidak memiliki wajah yang terdeteksi, foto tetap disimpan dan status pemrosesan tetap dapat diselesaikan dengan hasil nol wajah.
 
@@ -210,11 +211,11 @@ Pengguna dapat:
 
 Sistem harus mendukung:
 
-* Multiple photo upload.  
+* Multiple photo upload dengan permintaan presigned URL dan konfirmasi secara batch.  
 * Validasi format file.  
 * Validasi ukuran file.  
 * Upload progress.  
-* Penyimpanan foto ke Cloudflare R2.  
+* Penyimpanan foto asli langsung ke Cloudflare R2.  
 * Pencatatan metadata foto.
 
 Format awal yang didukung:
@@ -227,12 +228,12 @@ Format awal yang didukung:
 
 Sistem harus:
 
-* Membuat job untuk setiap foto.  
+* Membuat job untuk setiap foto yang telah dikonfirmasi.  
 * Memasukkan job ke Redis melalui Celery.  
-* Memproses foto menggunakan background worker.  
+* Memproses foto menggunakan background worker (pembuatan thumbnail WebP, Face Detection, dan Facial Expression Classification dalam satu proses).  
 * Menyediakan status queued, processing, completed, dan failed.  
 * Mendukung retry untuk pekerjaan yang gagal.  
-* Menyimpan hasil pemrosesan.
+* Menyimpan lokasi thumbnail WebP dan hasil pemrosesan.
 
 ### **FR-05 Face Detection**
 
@@ -267,8 +268,8 @@ Sistem menyimpan:
 
 Pengguna dapat:
 
-* Melihat foto dalam bentuk grid.  
-* Melihat detail foto.  
+* Melihat foto dalam bentuk grid menggunakan thumbnail WebP agar pemuatan halaman cepat.  
+* Melihat detail foto dalam resolusi asli.  
 * Melihat bounding box wajah.  
 * Melihat label ekspresi.  
 * Melihat confidence score.  
@@ -509,8 +510,8 @@ Komponen utama:
 Digunakan untuk:
 
 * Next.js frontend.  
-* FastAPI melalui container-based Functions.  
-* Celery Worker melalui Vercel Daemons.
+* FastAPI melalui Vercel Functions (dikonfigurasi lewat `pyproject.toml` di root repository backend tanpa dependensi ML berat agar ukuran bundle kecil).  
+* Celery Worker melalui Vercel Daemons (dikonfigurasi lewat properti `daemons` di `vercel.json` dengan build context mandiri pada folder `apps/worker/Dockerfile`).
 
 **Upstash Redis**
 
@@ -522,11 +523,11 @@ Digunakan untuk menyimpan data aplikasi dengan PostgreSQL-compatible interface.
 
 **Cloudflare R2**
 
-Digunakan untuk menyimpan foto asli dan file hasil proses yang diperlukan.
+Digunakan untuk menyimpan foto asli, thumbnail WebP, dan file ZIP hasil ekspor.
 
 **Docker**
 
-Digunakan untuk mengemas backend dan worker agar environment lokal dan deployment lebih konsisten.
+Digunakan untuk mengemas Celery Worker pada Vercel Daemons serta menjalankan keseluruhan backend (`api`, `worker`, dan `redis`) pada local development melalui Docker Compose.
 
 Tidak diperlukan VPS khusus dalam rancangan deployment ini.
 
@@ -536,8 +537,9 @@ Arsitektur deployment masih perlu divalidasi melalui pengujian teknis.
 
 Hal-hal yang harus diperhatikan:
 
-* Vercel Daemons masih berstatus beta.  
-* Kuota CPU dan memori bergantung pada paket Vercel.  
+* Vercel Daemons masih berstatus beta dan menggunakan sistem kuota *Active CPU* (5 jam/bulan pada Hobby) serta *Provisioned Memory* (420 GB-jam/bulan pada Hobby).  
+* Concurrency dan penggunaan RAM worker perlu dibatasi (target 512 MB sampai 1 GB dengan `--concurrency=1`), serta jumlah instance daemon dapat di-scale ke `0` saat tidak digunakan agar kuota memori tidak cepat habis.  
+* Properti `root` pada konfigurasi Vercel Daemons (`apps/worker/`) menjadi Docker build context, sehingga kode dan dependensi worker di dalam `apps/worker/` harus bersifat mandiri (*self-contained*).  
 * Worker harus mampu menjalankan model menggunakan CPU.  
 * Ukuran container image perlu dikontrol.  
 * Koneksi Redis harus kompatibel dengan kebutuhan Celery.  
@@ -553,16 +555,15 @@ Jika terdapat batasan layanan yang menghambat deployment, komponen terkait perlu
 
 ### **8.1 Direct Upload with Presigned URL**
 
-Upload menggunakan pendekatan direct-to-object-storage.
+Upload menggunakan pendekatan direct-to-object-storage secara batch untuk meminimalkan jumlah HTTP request saat mengunggah ratusan foto.
 
 Alur:
 
-1. Frontend meminta presigned URL kepada FastAPI.  
-2. FastAPI memvalidasi permintaan dan membuat presigned URL untuk Cloudflare R2.  
-3. Frontend menerima URL dan mengunggah foto langsung ke R2.  
-4. Frontend memberi tahu backend bahwa upload telah selesai.  
-5. Backend memverifikasi keberadaan file dan menyimpan metadata foto.  
-6. Backend membuat Celery job untuk pemrosesan foto.
+1. Frontend mengirimkan daftar metadata file (nama file, tipe MIME, ukuran) dalam satu batch request ke FastAPI untuk meminta presigned URL.  
+2. FastAPI memvalidasi permintaan, mencatat metadata awal foto dengan status `uploading`, dan mengembalikan daftar presigned PUT URL untuk Cloudflare R2.  
+3. Frontend menerima daftar URL dan mengunggah foto-foto asli langsung ke R2 secara paralel/bertahap.  
+4. Frontend mengirim konfirmasi batch upload ke backend untuk foto-foto yang telah selesai diunggah.  
+5. Backend memverifikasi keberadaan file di R2, memperbarui status foto menjadi `queued`, dan membuat Celery job untuk setiap foto.
 
 Keuntungan:
 
@@ -665,7 +666,8 @@ Data foto minimal meliputi:
 * ID.  
 * Project ID.  
 * Original filename.  
-* Object key.  
+* Object key (foto asli).  
+* Thumbnail key (thumbnail WebP).  
 * MIME type.  
 * File size.  
 * Image width.  
@@ -706,23 +708,23 @@ Endpoint utama:
 
 | Method | Endpoint | Fungsi |
 | ----- | ----- | ----- |
-| POST | `/auth/register` | Registrasi |
-| POST | `/auth/login` | Login |
-| GET | `/projects` | Daftar project |
-| POST | `/projects` | Membuat project |
-| GET | `/projects/{id}` | Detail project |
-| PATCH | `/projects/{id}` | Memperbarui project |
-| DELETE | `/projects/{id}` | Menghapus project |
-| POST | `/photos/upload-url` | Meminta presigned URL |
-| POST | `/photos/complete-upload` | Konfirmasi upload |
-| GET | `/projects/{id}/photos` | Daftar foto |
-| GET | `/photos/{id}` | Detail foto |
-| GET | `/photos/{id}/processing` | Status pemrosesan |
-| PATCH | `/photos/{id}/curation` | Memperbarui status seleksi |
-| POST | `/photos/{id}/reprocess` | Meminta pemrosesan ulang |
-| POST | `/projects/{id}/exports` | Membuat export job |
-| GET | `/exports/{id}` | Status export |
-| GET | `/exports/{id}/download` | Mengambil link unduhan |
+| POST | `/api/v1/auth/register` | Registrasi |
+| POST | `/api/v1/auth/login` | Login |
+| GET | `/api/v1/projects` | Daftar project |
+| POST | `/api/v1/projects` | Membuat project |
+| GET | `/api/v1/projects/{id}` | Detail project |
+| PATCH | `/api/v1/projects/{id}` | Memperbarui project |
+| DELETE | `/api/v1/projects/{id}` | Menghapus project |
+| POST | `/api/v1/projects/{id}/photos/upload-urls` | Meminta batch presigned upload URL |
+| POST | `/api/v1/projects/{id}/photos/confirm-uploads` | Konfirmasi batch upload foto |
+| GET | `/api/v1/projects/{id}/photos` | Daftar foto |
+| GET | `/api/v1/photos/{id}` | Detail foto |
+| GET | `/api/v1/photos/{id}/processing` | Status pemrosesan |
+| PATCH | `/api/v1/photos/{id}/curation` | Memperbarui status seleksi |
+| POST | `/api/v1/photos/{id}/reprocess` | Meminta pemrosesan ulang |
+| POST | `/api/v1/projects/{id}/exports` | Membuat export job |
+| GET | `/api/v1/exports/{id}` | Status export |
+| GET | `/api/v1/exports/{id}/download` | Mengambil link unduhan |
 
 API harus menerapkan validasi request, autentikasi, otorisasi, dan response format yang konsisten.
 

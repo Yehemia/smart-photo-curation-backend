@@ -112,8 +112,8 @@ flowchart TD
 **Frontend**
 
 * Menampilkan dashboard dan proyek pengguna.  
-* Mengelola proses upload foto.  
-* Menampilkan galeri foto.  
+* Mengelola proses upload banyak foto secara batch.  
+* Menampilkan galeri foto menggunakan thumbnail WebP agar pemuatan grid cepat, serta foto asli pada tampilan detail.  
 * Menampilkan hasil deteksi dan klasifikasi ekspresi.  
 * Menyediakan fitur kurasi dan ekspor.
 
@@ -121,8 +121,8 @@ flowchart TD
 
 * Mengelola autentikasi dan otorisasi.  
 * Mengelola proyek dan metadata foto.  
-* Membuat presigned URL untuk upload.  
-* Mengonfirmasi upload foto.  
+* Membuat batch presigned URL untuk upload.  
+* Mengonfirmasi batch upload foto.  
 * Memasukkan pekerjaan ke queue.  
 * Menyediakan hasil inference kepada frontend.  
 * Mengelola permintaan ekspor.
@@ -130,23 +130,24 @@ flowchart TD
 **Worker**
 
 * Mengambil pekerjaan dari queue.  
-* Mengunduh foto dari Cloudflare R2.  
-* Menjalankan Face Detection.  
+* Mengunduh foto asli satu kali dari Cloudflare R2 ke memori (RAM).  
+* Membuat thumbnail WebP dari gambar di memori dan mengunggahnya ke Cloudflare R2.  
+* Menjalankan Face Detection dari gambar di memori yang sama.  
 * Melakukan face cropping dan preprocessing.  
 * Menjalankan Expression Classification.  
-* Menyimpan hasil inference ke database.  
+* Menyimpan lokasi thumbnail dan hasil inference ke database.  
 * Menangani retry dan kegagalan pemrosesan.
 
 **Database**
 
 * Menyimpan data pengguna dan proyek.  
-* Menyimpan metadata foto.  
+* Menyimpan metadata foto (termasuk lokasi foto asli dan thumbnail WebP).  
 * Menyimpan hasil deteksi dan prediksi.  
 * Menyimpan status pekerjaan dan ekspor.
 
 **Object Storage**
 
-* Menyimpan foto asli.  
+* Menyimpan foto asli dan thumbnail WebP.  
 * Menyediakan akses file melalui presigned URL.  
 * Menyimpan file ZIP hasil ekspor jika diperlukan.
 
@@ -203,12 +204,14 @@ smart-photo-curation-backend/
 │   │   │   ├── services/
 │   │   │   ├── repositories/
 │   │   │   └── integrations/
+│   │   ├── Dockerfile
 │   │   └── main.py
 │   │
 │   └── worker/
 │       ├── app/
 │       │   ├── tasks/
 │       │   ├── ml/
+│       │   ├── models/
 │       │   ├── services/
 │       │   ├── integrations/
 │       │   └── celery_app.py
@@ -220,20 +223,21 @@ smart-photo-curation-backend/
 │       ├── Dockerfile
 │       └── requirements.txt
 │
-├── packages/
-│   └── shared/
-│
 ├── docker/
 │   └── docker-compose.yml
 │
 ├── docs/
-│
+├── pyproject.toml
+├── vercel.json
 └── README.md
 ```
 
-Folder `apps/worker/models/` merupakan lokasi model ketika worker dijalankan. File model tersebut berasal dari repository `smart-photo-curation-models` dan dimasukkan saat proses Docker build.
+Pemisahan `apps/api` dan `apps/worker` dirancang bersifat mandiri (*self-contained*) tanpa folder `packages/shared/` di luar keduanya:
 
-Folder `models/` di worker bukan repository model utama. Repository `smart-photo-curation-models` tetap menjadi sumber artifact yang dikelola secara terpisah.
+* Pada **Vercel Daemons**, properti `"root": "apps/worker/"` di `vercel.json` menjadi **Docker build context**, sehingga `apps/worker/Dockerfile` hanya menyalin file yang berada di dalam `apps/worker/`.  
+* Pada **Vercel Functions**, FastAPI dideteksi melalui `pyproject.toml` di root repository (`entrypoint = "apps/api/main.py"`) yang hanya memuat dependensi REST API ringan tanpa `onnxruntime` atau `opencv`.  
+* Pada **Local Development**, `docker/docker-compose.yml` menggunakan `apps/api/Dockerfile` dan `apps/worker/Dockerfile` untuk menjalankan container `api`, `worker`, dan `redis` lokal secara bersamaan.  
+* Folder `apps/worker/models/` merupakan lokasi model ketika worker dijalankan. File model tersebut berasal dari repository `smart-photo-curation-models` dan dimasukkan saat proses Docker build.
 
 ---
 
@@ -291,7 +295,7 @@ src/
 
 Galeri menampilkan:
 
-* Foto asli.  
+* Thumbnail WebP pada tampilan grid galeri (dan foto asli pada tampilan detail foto).  
 * Bounding box wajah.  
 * Label ekspresi.  
 * Confidence score.  
@@ -357,10 +361,13 @@ Backend menggunakan pendekatan modular monolith dengan pemisahan tanggung jawab:
 | GET | `/api/v1/projects` | Daftar proyek |
 | POST | `/api/v1/projects` | Membuat proyek |
 | GET | `/api/v1/projects/{id}` | Detail proyek |
-| POST | `/api/v1/projects/{id}/photos/upload-url` | Membuat presigned upload URL |
-| POST | `/api/v1/photos/{id}/confirm-upload` | Konfirmasi upload |
+| PATCH | `/api/v1/projects/{id}` | Memperbarui proyek |
+| DELETE | `/api/v1/projects/{id}` | Menghapus proyek |
+| POST | `/api/v1/projects/{id}/photos/upload-urls` | Membuat batch presigned upload URL |
+| POST | `/api/v1/projects/{id}/photos/confirm-uploads` | Konfirmasi batch upload foto |
 | GET | `/api/v1/projects/{id}/photos` | Daftar foto |
 | GET | `/api/v1/photos/{id}` | Detail foto |
+| GET | `/api/v1/photos/{id}/processing` | Status pemrosesan |
 | PATCH | `/api/v1/photos/{id}/curation` | Mengubah status kurasi |
 | POST | `/api/v1/photos/{id}/reprocess` | Meminta pemrosesan ulang |
 | POST | `/api/v1/projects/{id}/exports` | Membuat export job |
@@ -402,7 +409,8 @@ Database menggunakan TiDB Cloud dengan pendekatan relasional.
 | ----- | ----- | ----- |
 | id | UUID | Primary key |
 | project\_id | UUID | Relasi proyek |
-| object\_key | VARCHAR | Lokasi file di R2 |
+| object\_key | VARCHAR | Lokasi file foto asli di R2 |
+| thumbnail\_key | VARCHAR | Lokasi file thumbnail WebP di R2 (nullable sebelum worker selesai) |
 | filename | VARCHAR | Nama file |
 | mime\_type | VARCHAR | Format file |
 | file\_size | BIGINT | Ukuran file |
@@ -481,18 +489,18 @@ erDiagram
 
 ## **8.1. Direct-to-Cloudflare R2**
 
-Foto diunggah langsung dari browser ke Cloudflare R2 menggunakan presigned URL.
+Foto diunggah langsung dari browser ke Cloudflare R2 menggunakan mekanisme batch presigned URL untuk memangkas jumlah HTTP request ke backend saat mengunggah ratusan foto.
 
 Alur:
 
-1. Frontend meminta upload URL ke FastAPI.  
-2. Backend membuat metadata foto dengan status `uploading`.  
-3. Backend menghasilkan presigned PUT URL.  
-4. Frontend mengunggah foto langsung ke R2.  
-5. Frontend mengirim konfirmasi upload ke backend.  
-6. Backend melakukan verifikasi objek menggunakan HEAD.  
-7. Jika valid, status foto diperbarui menjadi `queued`.  
-8. Backend memasukkan processing job ke Celery.
+1. Frontend meminta batch upload URL ke FastAPI dengan mengirimkan array metadata file (`upload-urls`).  
+2. Backend membuat record metadata foto di database dengan status `uploading`.  
+3. Backend menghasilkan daftar presigned PUT URL untuk masing-masing foto.  
+4. Frontend mengunggah foto-foto asli langsung ke R2.  
+5. Frontend mengirim konfirmasi batch upload ke backend (`confirm-uploads`).  
+6. Backend melakukan verifikasi objek di R2 menggunakan HEAD.  
+7. Jika valid, status setiap foto diperbarui menjadi `queued`.  
+8. Backend memasukkan processing job masing-masing foto ke Celery.
 
 ```
 sequenceDiagram
@@ -503,22 +511,22 @@ sequenceDiagram
     participant DB as TiDB
     participant Q as Redis
 
-    U->>FE: Select Photos
-    FE->>API: Request Upload URL
-    API->>DB: Create Photo Metadata
-    API->>FE: Return Presigned URL
-    FE->>R2: Upload Original Photo
-    FE->>API: Confirm Upload
-    API->>R2: Verify Object (HEAD)
-    API->>DB: Update Photo Status
-    API->>Q: Enqueue Processing Job
-    API->>FE: Upload Confirmed
+    U->>FE: Select Multiple Photos
+    FE->>API: Request Batch Upload URLs
+    API->>DB: Create Photo Metadata Records (uploading)
+    API->>FE: Return List of Presigned URLs
+    FE->>R2: Upload Original Photos Directly
+    FE->>API: Confirm Batch Uploads
+    API->>R2: Verify Objects (HEAD)
+    API->>DB: Update Photo Statuses (queued)
+    API->>Q: Enqueue Processing Jobs
+    API->>FE: Batch Upload Confirmed
 ```
 
 Keuntungan:
 
-* Mengurangi beban transfer file pada FastAPI.  
-* Mendukung upload banyak foto.  
+* Mengurangi beban transfer file dan jumlah request HTTP pada FastAPI.  
+* Mendukung upload ratusan foto dalam satu sesi secara efisien.  
 * Memisahkan upload dan proses inference.  
 * Mengurangi risiko HTTP request timeout.
 
@@ -543,14 +551,15 @@ flowchart TD
     A[Photo Uploaded] --> B[Create Processing Job]
     B --> C[Enqueue to Redis]
     C --> D[Celery Worker]
-    D --> E[Download Photo from R2]
-    E --> F[Face Detection]
+    D --> E[Download Original Photo Once to RAM]
+    E --> T[Generate WebP Thumbnail & Upload to R2]
+    T --> F[Face Detection from Image in RAM]
     F --> G{Face Found?}
-    G -->|Yes| H[Crop Detected Faces]
-    G -->|No| K[Save No-Face Result]
+    G -->|Yes| H[Crop Detected Faces in RAM]
+    G -->|No| K[Save Thumbnail Key & No-Face Result]
     H --> I[Preprocessing]
     I --> J[Expression Classification]
-    J --> L[Save Predictions]
+    J --> L[Save Thumbnail Key, Faces & Predictions]
     K --> M[Update Processing Status]
     L --> M
 ```
@@ -571,11 +580,12 @@ process_photo.delay(
 Worker kemudian:
 
 1. Mengambil metadata foto dari database.  
-2. Mengambil object key dari metadata.  
-3. Mengunduh foto dari R2.  
-4. Menjalankan inference.  
-5. Menyimpan hasil ke database.  
-6. Memperbarui status pekerjaan.
+2. Mengambil `object_key` dari metadata.  
+3. Mengunduh foto asli dari R2 satu kali ke dalam memori (RAM).  
+4. Membuat thumbnail berformat WebP dari gambar di memori dan mengunggahnya ke R2 (`thumbnails/{photo_id}.webp`).  
+5. Menjalankan inference Face Detection dan Expression Classification dari gambar di memori yang sama.  
+6. Menyimpan `thumbnail_key`, koordinat wajah, dan prediksi ekspresi ke database.  
+7. Memperbarui status pekerjaan menjadi `completed`.
 
 ## **9.4. Processing Status**
 
@@ -865,17 +875,60 @@ flowchart TD
 
 ## **13.3. Important Deployment Considerations**
 
+**Pemisahan FastAPI (Vercel Functions) dan Celery Worker (Vercel Daemons) dalam Satu Repository**
+
+Di dalam repository `smart-photo-curation-backend`, Vercel memisahkan deployment HTTP API dan background worker melalui dua file konfigurasi di root repository:
+
+1. **`pyproject.toml` (untuk FastAPI di Vercel Functions):**
+   Mendefinisikan entrypoint aplikasi FastAPI dan hanya menyertakan dependensi ringan untuk REST API (tanpa `onnxruntime`, `opencv-python-headless`, atau file model `.onnx`) agar ukuran serverless bundle tetap kecil dan *cold start* cepat:
+   ```toml
+   [project]
+   name = "smart-photo-curation-backend"
+   version = "0.1.0"
+   requires-python = ">=3.11"
+   dependencies = [
+       "fastapi",
+       "sqlalchemy",
+       "pydantic",
+       "celery",
+       "redis",
+       "boto3",
+   ]
+
+   [tool.vercel]
+   entrypoint = "apps/api/main.py"
+   ```
+
+2. **`vercel.json` (untuk Celery Worker di Vercel Daemons):**
+   Mendefinisikan container worker yang berjalan terus-menerus di background menggunakan `apps/worker/Dockerfile`:
+   ```json
+   {
+     "$schema": "https://openapi.vercel.sh/vercel.json",
+     "daemons": {
+       "celery-worker": {
+         "root": "apps/worker/",
+         "entrypoint": "Dockerfile",
+         "instances": {
+           "sin1": 1
+         }
+       }
+     }
+   }
+   ```
+   Karena properti `"root": "apps/worker/"` menjadi **Docker build context** pada Vercel Daemons, seluruh kode, `requirements.txt`, dan folder `models/` yang dibutuhkan worker berada secara mandiri (*self-contained*) di dalam `apps/worker/`.
+
 **Vercel Functions**
 
-* Digunakan untuk endpoint FastAPI.  
+* Digunakan untuk endpoint FastAPI (`apps/api/main.py`).  
 * Bersifat stateless.  
 * Tidak digunakan untuk menjalankan worker Celery secara terus-menerus.
 
 **Vercel Daemons**
 
-* Digunakan untuk menjalankan worker.  
-* Mendukung pola background consumer.  
-* Memerlukan pengujian resource CPU dan RAM untuk inference.
+* Digunakan untuk menjalankan container Celery Worker (`apps/worker/Dockerfile`).  
+* Mendukung pola background consumer tanpa menerima trafik HTTP publik.  
+* Menggunakan kuota *Active CPU* (5 jam/bulan pada paket Hobby) dan *Provisioned Memory* (420 GB-jam/bulan pada paket Hobby).  
+* Concurrency worker perlu dibatasi (`--concurrency=1`) agar konsumsi RAM berada di kisaran 512 MB sampai 1 GB, dan jumlah instance dapat di-scale ke `0` melalui Vercel CLI (`vercel daemons scale celery-worker sin1=0`) saat sedang tidak digunakan.
 
 **Upstash Redis**
 
@@ -890,15 +943,14 @@ flowchart TD
 
 **Cloudflare R2**
 
-* Digunakan untuk foto asli dan hasil export.  
+* Digunakan untuk foto asli, thumbnail WebP, dan hasil export ZIP.  
 * Bucket bersifat private.  
 * Akses file menggunakan presigned URL.
 
 **Docker**
 
-* Digunakan untuk local development dan packaging worker.  
-* Model ONNX disertakan di Docker image worker.  
-* Redis dan database lokal dapat dijalankan melalui Docker Compose untuk development.
+* Digunakan untuk packaging worker pada Vercel Daemons (`apps/worker/Dockerfile`) dan untuk local development (`docker/docker-compose.yml` yang menjalankan `apps/api/Dockerfile`, `apps/worker/Dockerfile`, serta Redis lokal).  
+* Model ONNX disertakan di Docker image worker.
 
 ---
 
