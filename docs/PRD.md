@@ -710,6 +710,7 @@ Endpoint utama:
 | ----- | ----- | ----- |
 | POST | `/api/v1/auth/register` | Registrasi |
 | POST | `/api/v1/auth/login` | Login |
+| GET | `/api/v1/auth/me` | Informasi akun pengguna aktif |
 | GET | `/api/v1/projects` | Daftar project |
 | POST | `/api/v1/projects` | Membuat project |
 | GET | `/api/v1/projects/{id}` | Detail project |
@@ -717,11 +718,13 @@ Endpoint utama:
 | DELETE | `/api/v1/projects/{id}` | Menghapus project |
 | POST | `/api/v1/projects/{id}/photos/upload-urls` | Meminta batch presigned upload URL |
 | POST | `/api/v1/projects/{id}/photos/confirm-uploads` | Konfirmasi batch upload foto |
-| GET | `/api/v1/projects/{id}/photos` | Daftar foto |
+| GET | `/api/v1/photos` | Daftar foto lintas project (dengan filter opsional `project_id`, ekspresi, status) |
+| GET | `/api/v1/projects/{id}/photos` | Daftar foto pada satu project |
 | GET | `/api/v1/photos/{id}` | Detail foto |
 | GET | `/api/v1/photos/{id}/processing` | Status pemrosesan |
 | PATCH | `/api/v1/photos/{id}/curation` | Memperbarui status seleksi |
 | POST | `/api/v1/photos/{id}/reprocess` | Meminta pemrosesan ulang |
+| GET | `/api/v1/exports` | Daftar riwayat export job (dengan filter opsional `project_id`) |
 | POST | `/api/v1/projects/{id}/exports` | Membuat export job |
 | GET | `/api/v1/exports/{id}` | Status export |
 | GET | `/api/v1/exports/{id}/download` | Mengambil link unduhan |
@@ -732,45 +735,74 @@ API harus menerapkan validasi request, autentikasi, otorisasi, dan response form
 
 ## **12\. Frontend Requirements**
 
-### **12.1 Main Pages**
+### **12.1 Navigation Architecture & Screen Flow**
 
-**Dashboard**
+Aplikasi menggunakan dua kelompok layout utama:
 
-Menampilkan ringkasan project, jumlah foto, dan aktivitas pemrosesan.
+1. **Auth Layout (Public):** Digunakan untuk halaman `/login` dan `/register` tanpa sidebar.
+2. **App Shell (Authenticated):** Menggunakan **Sidebar permanen** dengan 5 menu navigasi utama top-level (**Dashboard**, **Projects**, **Gallery**, **Exports**, **Settings**) serta **Topbar** yang menampilkan *breadcrumb* untuk halaman turunan dan informasi ringkas akun.
 
-**Projects**
+**Aturan Navigasi & Redirect:**
 
-Menampilkan dan mengelola daftar project.
+* Akses ke `/` otomatis mengarahkan pengguna terautentikasi ke `/dashboard`, dan pengguna yang belum login ke `/login`.
+* Semua halaman di dalam App Shell dilindungi *auth guard*; akses tanpa sesi valid diarahkan ke `/login`.
+* Pengguna yang sudah login tidak dapat membuka `/login` atau `/register` dan akan diarahkan ke `/dashboard`.
+* Aksi *Logout* dari halaman **Settings** (atau menu akun di sidebar) menghapus sesi autentikasi dan mengarahkan ke `/login`.
+* Perpindahan dari **Project Detail** atau setelah **Upload** menuju **Gallery** atau **Exports** membawa konteks project melalui query parameter (`?projectId={id}`) sehingga filter project otomatis terpilih.
 
-**Project Detail**
+```mermaid
+flowchart TD
+    ROOT["/ (Entry)"] -->|Belum login| LOGIN["/login"]
+    ROOT -->|Sudah login| DASH["/dashboard"]
+    LOGIN <--> REG["/register"]
+    LOGIN -->|Sukses| DASH
+    REG -->|Sukses| DASH
 
-Menampilkan informasi project dan jumlah foto berdasarkan status.
+    subgraph SIDEBAR["Sidebar Navigasi Utama (Top-Level)"]
+        DASH["/dashboard - Dashboard"]
+        PROJ["/projects - Projects"]
+        GAL["/gallery - Gallery"]
+        EXP["/exports - Exports"]
+        SET["/settings - Settings"]
+    end
 
-**Upload Photos**
+    PROJ --> PROJ_DETAIL["/projects/[id] - Project Detail"]
+    DASH -->|Klik project terbaru| PROJ_DETAIL
+    PROJ_DETAIL -->|Upload foto| UPLOAD["/projects/[id]/upload - Upload Photos"]
+    UPLOAD -->|Setelah konfirmasi batch| GAL
+    PROJ_DETAIL -->|Lihat galeri (?projectId)| GAL
+    PROJ_DETAIL -->|Buat/lihat export (?projectId)| EXP
+    GAL -->|Klik foto| PHOTO_DETAIL["/gallery/[photoId] - Photo Detail"]
+    PHOTO_DETAIL -->|Kembali| GAL
+    SET -->|Logout| LOGIN
+```
 
-Menyediakan multiple photo upload dengan progress indicator.
+### **12.2 Main Pages**
 
-**Photo Gallery**
+| Halaman | Route | Akses | Fungsi |
+| ----- | ----- | ----- | ----- |
+| **Login** | `/login` | Public | Autentikasi pengguna dengan email dan password. |
+| **Register** | `/register` | Public | Pendaftaran akun pengguna baru. |
+| **Dashboard** | `/dashboard` | Auth | Menampilkan ringkasan project, jumlah foto, progres pemrosesan, dan akses cepat ke project terbaru. |
+| **Projects** | `/projects` | Auth | Menampilkan dan mengelola daftar project (buat, ubah nama/deskripsi, hapus). |
+| **Project Detail** | `/projects/[id]` | Auth | Menampilkan ringkasan satu project (jumlah foto per status pemrosesan & seleksi) serta tombol aksi ke Upload, Gallery, dan Exports. |
+| **Upload Photos** | `/projects/[id]/upload` | Auth | Menyediakan multiple photo upload ke project terkait dengan validasi file dan progress indicator. |
+| **Photo Gallery** | `/gallery` | Auth | Menampilkan grid foto lintas project atau per project (`?projectId=`), hasil analisis AI, filter, dan aksi cepat status seleksi. |
+| **Photo Detail** | `/gallery/[photoId]` | Auth | Menampilkan foto resolusi asli, overlay bounding box wajah, detail prediksi setiap wajah, kontrol kurasi, tombol reprocess, dan navigasi Prev/Next. |
+| **Exports** | `/exports` | Auth | Menampilkan daftar riwayat export job (dapat difilter per project), tombol pembuatan export ZIP baru, status pemrosesan, dan unduhan ZIP. |
+| **Settings** | `/settings` | Auth | Menampilkan informasi dasar akun aktif dan tombol Logout (pengaturan lanjutan seperti ubah password dijadwalkan pasca-MVP). |
 
-Menampilkan foto, hasil analisis, dan status seleksi.
-
-**Photo Detail**
-
-Menampilkan foto lebih besar, bounding box, serta detail prediksi setiap wajah.
-
-**Export**
-
-Menampilkan daftar export job dan menyediakan unduhan ZIP.
-
-### **12.2 Gallery Features**
+### **12.3 Gallery Features**
 
 Galeri harus menyediakan:
 
-* Grid layout.  
+* Grid layout dengan thumbnail WebP untuk pemuatan cepat.  
 * Pagination atau infinite scrolling.  
+* Filter project (sinkron dengan query `?projectId=`).  
 * Filter ekspresi.  
 * Filter status seleksi.  
 * Filter status pemrosesan.  
+* Filter keberadaan wajah (foto dengan wajah atau tanpa wajah).  
 * Tampilan bounding box.  
 * Informasi jumlah wajah.  
 * Label prediksi dan confidence score.

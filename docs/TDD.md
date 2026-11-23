@@ -253,17 +253,41 @@ Pemisahan `apps/api` dan `apps/worker` dirancang bersifat mandiri (*self-contain
 
 ## **5.2. Feature Structure**
 
+Struktur mengikuti konfigurasi Next.js App Router pada repository `smart-photo-curation-web` (direktori `app/` pada root project dengan alias `@/*` mengarah ke `./*`):
+
 ```
-src/
+smart-photo-curation-web/
 ├── app/
-│   ├── dashboard/
-│   ├── projects/
-│   ├── gallery/
-│   └── settings/
+│   ├── layout.tsx
+│   ├── page.tsx                  # Redirect ke /dashboard atau /login
+│   ├── (auth)/
+│   │   ├── layout.tsx            # Layout public tanpa sidebar
+│   │   ├── login/
+│   │   │   └── page.tsx
+│   │   └── register/
+│   │       └── page.tsx
+│   └── (app)/
+│       ├── layout.tsx            # App Shell (Sidebar + Topbar + Auth Guard)
+│       ├── dashboard/
+│       │   └── page.tsx
+│       ├── projects/
+│       │   ├── page.tsx
+│       │   └── [id]/
+│       │       ├── page.tsx      # Project Detail
+│       │       └── upload/
+│       │           └── page.tsx  # Upload Photos
+│       ├── gallery/
+│       │   ├── page.tsx          # Gallery (mendukung ?projectId=)
+│       │   └── [photoId]/
+│       │       └── page.tsx      # Photo Detail
+│       ├── exports/
+│       │   └── page.tsx          # Exports (mendukung ?projectId=)
+│       └── settings/
+│           └── page.tsx          # Settings (info akun & Logout)
 │
 ├── components/
 │   ├── ui/
-│   ├── layout/
+│   ├── layout/                   # Sidebar, Topbar, Breadcrumb
 │   └── shared/
 │
 ├── features/
@@ -281,19 +305,62 @@ src/
 └── utils/
 ```
 
-## **5.3. Main Pages**
+## **5.3. Main Pages & Route Map**
 
-| Page | Fungsi |
-| ----- | ----- |
-| Login/Register | Autentikasi pengguna |
-| Dashboard | Ringkasan proyek |
-| Projects | Pengelolaan proyek foto |
-| Upload | Upload foto ke proyek |
-| Gallery | Galeri hasil pemrosesan |
-| Photo Detail | Detail foto dan informasi wajah |
-| Settings | Pengaturan akun |
+| Page | Route | Layout Group | Fungsi | Endpoint Utama |
+| ----- | ----- | ----- | ----- | ----- |
+| Login | `/login` | `(auth)` | Autentikasi pengguna | `POST /api/v1/auth/login` |
+| Register | `/register` | `(auth)` | Registrasi pengguna baru | `POST /api/v1/auth/register` |
+| Dashboard | `/dashboard` | `(app)` | Ringkasan proyek, foto, dan pemrosesan | `GET /api/v1/projects`, `GET /api/v1/exports` |
+| Projects | `/projects` | `(app)` | Pengelolaan daftar proyek foto | `GET/POST/PATCH/DELETE /api/v1/projects` |
+| Project Detail | `/projects/[id]` | `(app)` | Ringkasan status foto proyek & pintasan aksi | `GET /api/v1/projects/{id}` |
+| Upload Photos | `/projects/[id]/upload` | `(app)` | Batch upload foto ke proyek via R2 | `POST /api/v1/projects/{id}/photos/upload-urls`, `confirm-uploads` |
+| Photo Gallery | `/gallery` | `(app)` | Galeri hasil pemrosesan & filter lintas/per proyek | `GET /api/v1/photos`, `GET /api/v1/projects/{id}/photos`, `PATCH /api/v1/photos/{id}/curation` |
+| Photo Detail | `/gallery/[photoId]` | `(app)` | Detail foto resolusi asli, bounding box, prediksi, & kurasi | `GET /api/v1/photos/{id}`, `GET /api/v1/photos/{id}/processing`, `PATCH /api/v1/photos/{id}/curation`, `POST /api/v1/photos/{id}/reprocess` |
+| Exports | `/exports` | `(app)` | Daftar riwayat export, buat export baru, & unduh ZIP | `GET /api/v1/exports`, `POST /api/v1/projects/{id}/exports`, `GET /api/v1/exports/{id}`, `download` |
+| Settings | `/settings` | `(app)` | Informasi akun aktif & aksi Logout (MVP) | `GET /api/v1/auth/me` |
 
-## **5.4. Gallery Interface**
+## **5.4. Navigation Architecture & Screen Flow**
+
+Navigasi aplikasi memisahkan halaman autentikasi (`(auth)`) dari ruang kerja utama (`(app)`):
+
+* **Sidebar Navigasi Top-Level:** Menampilkan 5 menu utama yang selalu dapat diakses di seluruh halaman `(app)`: **Dashboard** (`/dashboard`), **Projects** (`/projects`), **Gallery** (`/gallery`), **Exports** (`/exports`), dan **Settings** (`/settings`).
+* **Breadcrumb & Nested Context:** Halaman turunan (`/projects/[id]`, `/projects/[id]/upload`, `/gallery/[photoId]`) menampilkan breadcrumb pada Topbar agar pengguna mudah kembali ke halaman induk.
+* **Konteks Proyek via Query String:** Ketika pengguna masuk ke Gallery atau Exports dari halaman Project Detail atau setelah Upload selesai, aplikasi meneruskan `?projectId={id}` agar filter proyek langsung aktif tanpa membatasi akses lintas proyek.
+* **Navigasi Cepat Kurasi:** Halaman Photo Detail (`/gallery/[photoId]`) menyediakan tombol **Prev / Next** untuk meninjau foto berurutan sesuai filter aktif di Gallery.
+* **Auth Guard & Redirect:**
+  * `/` mengarahkan ke `/dashboard` jika sesi valid, atau ke `/login` jika belum autentikasi.
+  * Semua route di bawah `(app)` memverifikasi sesi (melalui `GET /api/v1/auth/me`); bila tidak valid, diarahkan ke `/login`.
+  * Pengguna terautentikasi yang mengakses `/login` atau `/register` diarahkan ke `/dashboard`.
+
+```mermaid
+flowchart TD
+    ROOT["/"] -->|Unauthenticated| LOGIN["/login"]
+    ROOT -->|Authenticated| DASH["/dashboard"]
+    LOGIN <--> REG["/register"]
+    LOGIN -->|Success| DASH
+    REG -->|Success| DASH
+
+    subgraph APP_SHELL["(app) App Shell - Top-Level Sidebar"]
+        DASH["/dashboard"]
+        PROJ["/projects"]
+        GAL["/gallery"]
+        EXP["/exports"]
+        SET["/settings"]
+    end
+
+    DASH -->|Open project| PROJ_DETAIL["/projects/[id]"]
+    PROJ -->|Select project| PROJ_DETAIL
+    PROJ_DETAIL -->|Upload photos| UPLOAD["/projects/[id]/upload"]
+    UPLOAD -->|Batch confirmed (?projectId)| GAL
+    PROJ_DETAIL -->|Open gallery (?projectId)| GAL
+    PROJ_DETAIL -->|Manage exports (?projectId)| EXP
+    GAL -->|Open photo| PHOTO_DETAIL["/gallery/[photoId]"]
+    PHOTO_DETAIL -->|Back to gallery| GAL
+    SET -->|Logout| LOGIN
+```
+
+## **5.5. Gallery Interface**
 
 Galeri menampilkan:
 
@@ -360,6 +427,7 @@ Backend menggunakan pendekatan modular monolith dengan pemisahan tanggung jawab:
 | ----- | ----- | ----- |
 | POST | `/api/v1/auth/register` | Registrasi |
 | POST | `/api/v1/auth/login` | Login |
+| GET | `/api/v1/auth/me` | Informasi akun pengguna aktif |
 | GET | `/api/v1/projects` | Daftar proyek |
 | POST | `/api/v1/projects` | Membuat proyek |
 | GET | `/api/v1/projects/{id}` | Detail proyek |
@@ -367,11 +435,13 @@ Backend menggunakan pendekatan modular monolith dengan pemisahan tanggung jawab:
 | DELETE | `/api/v1/projects/{id}` | Menghapus proyek |
 | POST | `/api/v1/projects/{id}/photos/upload-urls` | Membuat batch presigned upload URL |
 | POST | `/api/v1/projects/{id}/photos/confirm-uploads` | Konfirmasi batch upload foto |
-| GET | `/api/v1/projects/{id}/photos` | Daftar foto |
+| GET | `/api/v1/photos` | Daftar foto lintas proyek (filter opsional `project_id`, ekspresi, status) |
+| GET | `/api/v1/projects/{id}/photos` | Daftar foto pada satu proyek |
 | GET | `/api/v1/photos/{id}` | Detail foto |
 | GET | `/api/v1/photos/{id}/processing` | Status pemrosesan |
 | PATCH | `/api/v1/photos/{id}/curation` | Mengubah status kurasi |
 | POST | `/api/v1/photos/{id}/reprocess` | Meminta pemrosesan ulang |
+| GET | `/api/v1/exports` | Daftar riwayat export job (filter opsional `project_id`) |
 | POST | `/api/v1/projects/{id}/exports` | Membuat export job |
 | GET | `/api/v1/exports/{id}` | Status export |
 | GET | `/api/v1/exports/{id}/download` | Mengambil download URL |
