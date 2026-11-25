@@ -275,3 +275,19 @@ def test_export_jobs_lifecycle_and_permissions(
     assert f"exports/{proj_1}/{exp_id}.zip" in dl.json()["download_url"]
     assert "Wedding-keep.zip" in dl.json()["download_url"]
     assert "expires_at" in dl.json()
+
+    # Adding another keep photo later must NOT mutate the historical export job's photo_count
+    db_session.add(
+        Photo(
+            project_id=proj_1,
+            object_key=f"originals/{proj_1}/k2.jpg",
+            filename="k2.jpg",
+            mime_type="image/jpeg",
+            file_size=600,
+            processing_status="completed",
+            curation_status="keep",
+        )
+    )
+    db_session.commit()
+    exports_after = client.get(f"/api/v1/exports?project_id={proj_1}", headers=headers_a).json()
+    assert exports_after[0]["photo_count"] == 1

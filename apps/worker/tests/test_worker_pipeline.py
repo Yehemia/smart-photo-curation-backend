@@ -268,6 +268,7 @@ def test_export_zip_bundles_keep_originals_and_handles_duplicate_names(
     with worker_db() as db:
         job = db.get(ExportJob, "exp1")
         assert job.status == "completed"
+        assert job.photo_count == 2
         assert job.object_key == zip_key
 
 

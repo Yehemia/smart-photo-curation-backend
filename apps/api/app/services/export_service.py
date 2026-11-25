@@ -15,18 +15,13 @@ from apps.api.app.services import project_service
 _DOWNLOAD_EXPIRES_IN = 900
 
 
-def _to_response(
-    job: ExportJob,
-    *,
-    project_name: str | None = None,
-    photo_count: int | None = None,
-) -> ExportJobResponse:
+def _to_response(job: ExportJob, *, project_name: str | None = None) -> ExportJobResponse:
     return ExportJobResponse(
         id=job.id,
         project_id=job.project_id,
         project_name=project_name if project_name is not None else job.project.name,
         status=job.status,
-        photo_count=photo_count,
+        photo_count=job.photo_count,
         object_key=job.object_key,
         created_at=job.created_at,
         completed_at=job.completed_at,
@@ -55,11 +50,7 @@ def list_exports(
         project_service.get_owned_project(db, project_id, user_id)
 
     jobs = export_repository.list_export_jobs(db, user_id=user_id, project_id=project_id)
-    keep_counts = export_repository.count_keep_photos_by_project_ids(
-        db,
-        list({job.project_id for job in jobs}),
-    )
-    return [_to_response(job, photo_count=keep_counts.get(job.project_id, 0)) for job in jobs]
+    return [_to_response(job) for job in jobs]
 
 
 def create_export(db: Session, project_id: str, user_id: str) -> ExportJobResponse:
@@ -71,17 +62,16 @@ def create_export(db: Session, project_id: str, user_id: str) -> ExportJobRespon
             detail="No photos marked as Keep in this project",
         )
 
-    job = export_repository.create_export_job(db, project.id)
+    job = export_repository.create_export_job(db, project.id, photo_count=keep_count)
     celery_client.enqueue_export_zip(export_job_id=job.id)
     db.commit()
     db.refresh(job)
-    return _to_response(job, project_name=project.name, photo_count=keep_count)
+    return _to_response(job, project_name=project.name)
 
 
 def get_export(db: Session, export_id: str, user_id: str) -> ExportJobResponse:
     job = _get_owned_export(db, export_id, user_id)
-    keep_count = photo_repository.count_keep_photos_in_project(db, job.project_id)
-    return _to_response(job, photo_count=keep_count)
+    return _to_response(job)
 
 
 def get_export_download(db: Session, export_id: str, user_id: str) -> ExportDownloadResponse:

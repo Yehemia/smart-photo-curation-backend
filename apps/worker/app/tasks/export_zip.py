@@ -86,6 +86,7 @@ def run_create_export_zip(export_job_id: str) -> dict[str, object]:
         job = db.get(ExportJob, export_job_id)
         if job is not None:
             job.object_key = export_key
+            job.photo_count = len(photo_entries)
             job.status = "completed"
             job.completed_at = datetime.now(timezone.utc)
             db.commit()
