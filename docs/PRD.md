@@ -496,7 +496,7 @@ Komponen utama:
 | Backend | FastAPI | REST API dan business logic |
 | Task Queue | Celery | Background task management |
 | Message Broker | Redis | Queue communication |
-| Database | TiDB Cloud | PostgreSQL-compatible database |
+| Database | TiDB Cloud | MySQL-compatible database |
 | Object Storage | Cloudflare R2 | Penyimpanan foto |
 | Container | Docker | Packaging aplikasi |
 | Frontend Hosting | Vercel | Hosting frontend |
@@ -519,7 +519,7 @@ Digunakan sebagai message broker Celery.
 
 **TiDB Cloud**
 
-Digunakan untuk menyimpan data aplikasi dengan PostgreSQL-compatible interface.
+Digunakan untuk menyimpan data aplikasi dengan MySQL-compatible interface.
 
 **Cloudflare R2**
 
@@ -543,7 +543,7 @@ Hal-hal yang harus diperhatikan:
 * Worker harus mampu menjalankan model menggunakan CPU.  
 * Ukuran container image perlu dikontrol.  
 * Koneksi Redis harus kompatibel dengan kebutuhan Celery.  
-* Kompatibilitas TiDB dengan SQLAlchemy, driver PostgreSQL, dan Alembic perlu diuji.  
+* Kompatibilitas TiDB dengan SQLAlchemy, driver MySQL (`pymysql`), dan Alembic perlu diuji.  
 * Background processing harus mampu menangani retry dan kegagalan worker.  
 * Foto tidak boleh bergantung pada filesystem sementara container.
 
@@ -869,7 +869,7 @@ Penggunaan dataset atau foto eksternal untuk evaluasi harus memperhatikan izin d
 | Worker kehabisan RAM | Membatasi concurrency dan ukuran batch |
 | Vercel Daemons memiliki batas resource | Benchmark sebelum deployment final |
 | Redis tidak kompatibel dengan kebutuhan Celery | Menguji koneksi TCP dan perintah broker |
-| TiDB memiliki perbedaan dari PostgreSQL | Menguji migration dan query |
+| TiDB memiliki perbedaan dari MySQL standar | Menguji migration dan query |
 | Upload foto gagal | Validasi dan retry upload |
 | Job gagal atau terhenti | Retry, idempotency, dan monitoring |
 | Prediksi tidak sesuai kondisi nyata | Menampilkan confidence dan mempertahankan keputusan manual |
@@ -1015,7 +1015,7 @@ Keberhasilan tidak hanya diukur dari performa model, tetapi juga dari apakah inf
 | Model Runtime | ONNX Runtime jika sesuai |
 | Task Queue | Celery |
 | Message Broker | Redis |
-| Database | TiDB Cloud PostgreSQL-compatible |
+| Database | TiDB Cloud MySQL-compatible |
 | Object Storage | Cloudflare R2 |
 | Containerization | Docker |
 | Frontend Hosting | Vercel |
@@ -1048,7 +1048,7 @@ Keputusan utama yang menjadi dasar implementasi:
 17. Status pemrosesan ditampilkan melalui polling API.  
 18. Hasil export berupa foto asli yang berstatus Keep.
 
-**Catatan final deployment:** Vercel Daemons, TiDB PostgreSQL compatibility, dan Redis broker compatibility harus melewati pengujian teknis sebelum aplikasi dinyatakan siap production. Ketersediaan free tier, kuota, dan batas resource mengikuti ketentuan provider yang berlaku pada saat deployment.
+**Catatan final deployment:** Vercel Daemons, TiDB MySQL compatibility, dan Redis broker compatibility harus melewati pengujian teknis sebelum aplikasi dinyatakan siap production. Ketersediaan free tier, kuota, dan batas resource mengikuti ketentuan provider yang berlaku pada saat deployment.
 
 ---
 

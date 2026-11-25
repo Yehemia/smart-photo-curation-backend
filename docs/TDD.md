@@ -1014,7 +1014,7 @@ Di dalam repository `smart-photo-curation-backend`, Vercel memisahkan deployment
 **TiDB Cloud**
 
 * Digunakan untuk menyimpan data aplikasi.  
-* Kompatibilitas PostgreSQL harus diuji terhadap query, migration, dan ORM yang digunakan.
+* Kompatibilitas MySQL (`pymysql` + TLS) harus diuji terhadap query, migration, dan ORM yang digunakan.
 
 **Cloudflare R2**
 
