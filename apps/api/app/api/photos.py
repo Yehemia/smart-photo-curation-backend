@@ -28,6 +28,7 @@ def list_all_photos(
     curation_status: CurationStatus | None = Query(default=None),
     processing_status: ProcessingStatus | None = Query(default=None),
     has_faces: bool | None = Query(default=None),
+    has_face: bool | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=24, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -40,7 +41,7 @@ def list_all_photos(
         expression=expression,
         curation_status=curation_status,
         processing_status=processing_status,
-        has_faces=has_faces,
+        has_faces=has_faces if has_faces is not None else has_face,
         page=page,
         page_size=page_size,
     )
@@ -53,6 +54,7 @@ def list_project_photos(
     curation_status: CurationStatus | None = Query(default=None),
     processing_status: ProcessingStatus | None = Query(default=None),
     has_faces: bool | None = Query(default=None),
+    has_face: bool | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=24, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -65,7 +67,7 @@ def list_project_photos(
         expression=expression,
         curation_status=curation_status,
         processing_status=processing_status,
-        has_faces=has_faces,
+        has_faces=has_faces if has_faces is not None else has_face,
         page=page,
         page_size=page_size,
     )

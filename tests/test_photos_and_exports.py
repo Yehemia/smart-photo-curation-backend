@@ -145,6 +145,7 @@ def test_gallery_filtering_detail_curation_and_reprocess(
     assert all_photos.status_code == 200
     assert all_photos.json()["total"] == 3
     assert all_photos.json()["total_pages"] == 2
+    assert all_photos.json()["has_next"] is True
     assert len(all_photos.json()["items"]) == 2
 
     # Filter by expression (case-insensitive) must not duplicate p1
@@ -159,12 +160,13 @@ def test_gallery_filtering_detail_curation_and_reprocess(
     # Invalid expression
     assert client.get("/api/v1/photos?expression=excited", headers=headers_a).status_code == 422
 
-    # has_faces=false
+    # has_faces=false (and alias has_face=false)
     no_faces = client.get("/api/v1/photos?has_faces=false&processing_status=completed", headers=headers_a)
     assert no_faces.status_code == 200
     assert no_faces.json()["total"] == 1
     assert no_faces.json()["items"][0]["id"] == p2.id
     assert no_faces.json()["items"][0]["thumbnail_url"] == f"https://r2.test/originals/{proj_2}/p2.jpg"
+    assert client.get("/api/v1/photos?has_face=false&processing_status=completed", headers=headers_a).json()["total"] == 1
 
     # Project-scoped endpoint
     proj_1_photos = client.get(f"/api/v1/projects/{proj_1}/photos?curation_status=keep", headers=headers_a)
@@ -246,8 +248,10 @@ def test_export_jobs_lifecycle_and_permissions(
     created = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers_a)
     assert created.status_code == 201
     exp_id = created.json()["id"]
+    assert exp_id is not None
     assert created.json()["status"] == "queued"
     assert created.json()["project_name"] == "Wedding"
+    assert created.json()["photo_count"] == 1
     assert enqueued_exports == [exp_id]
 
     # Listing & cross-user isolation
@@ -270,3 +274,4 @@ def test_export_jobs_lifecycle_and_permissions(
     assert dl.status_code == 200
     assert f"exports/{proj_1}/{exp_id}.zip" in dl.json()["download_url"]
     assert "Wedding-keep.zip" in dl.json()["download_url"]
+    assert "expires_at" in dl.json()
