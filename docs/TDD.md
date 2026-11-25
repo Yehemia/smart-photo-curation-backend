@@ -237,7 +237,7 @@ smart-photo-curation-backend/
 Pemisahan `apps/api` dan `apps/worker` dirancang bersifat mandiri (*self-contained*) tanpa folder `packages/shared/` di luar keduanya:
 
 * Pada **Vercel Daemons**, properti `"root": "apps/worker/"` di `vercel.json` menjadi **Docker build context**, sehingga `apps/worker/Dockerfile` hanya menyalin file yang berada di dalam `apps/worker/`.  
-* Pada **Vercel Functions**, FastAPI dideteksi melalui `pyproject.toml` di root repository (`entrypoint = "apps/api/main.py"`) yang hanya memuat dependensi REST API ringan tanpa `onnxruntime` atau `opencv`.  
+* Pada **Vercel Functions**, FastAPI dideteksi melalui `pyproject.toml` di root repository (`entrypoint = "apps.api.main:app"`) yang hanya memuat dependensi REST API ringan tanpa `onnxruntime` atau `opencv`.  
 * Pada **Local Development**, `docker/docker-compose.yml` menggunakan `apps/api/Dockerfile` dan `apps/worker/Dockerfile` untuk menjalankan container `api`, `worker`, dan `redis` lokal secara bersamaan.  
 * Folder `apps/worker/models/` merupakan lokasi model ketika worker dijalankan. File model tersebut berasal dari repository `smart-photo-curation-models` dan dimasukkan saat proses Docker build.
 
@@ -971,7 +971,7 @@ Di dalam repository `smart-photo-curation-backend`, Vercel memisahkan deployment
    ]
 
    [tool.vercel]
-   entrypoint = "apps/api/main.py"
+   entrypoint = "apps.api.main:app"
    ```
 
 2. **`vercel.json` (untuk Celery Worker di Vercel Daemons):**

@@ -39,4 +39,7 @@ def test_vercel_and_pyproject_config() -> None:
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["requires-python"].startswith(">=3.12")
-    assert (REPO_ROOT / pyproject["tool"]["vercel"]["entrypoint"]).is_file()
+    entrypoint = pyproject["tool"]["vercel"]["entrypoint"]
+    module_path, obj_name = entrypoint.split(":", 1)
+    assert obj_name == "app"
+    assert (REPO_ROOT / f"{module_path.replace('.', '/')}.py").is_file()

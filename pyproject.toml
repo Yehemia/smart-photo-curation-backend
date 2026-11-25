@@ -30,7 +30,7 @@ dev = [
 package = false
 
 [tool.vercel]
-entrypoint = "apps/api/main.py"
+entrypoint = "apps.api.main:app"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
