@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import ssl
+import time
+from typing import Any
 
 import certifi
-from sqlalchemy import Engine, create_engine
+from pymysql.err import OperationalError as PyMySQLOperationalError
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.core.config import settings
+
+_TRANSIENT_MYSQL_CODES = {2003, 2006, 2013}
 
 
 class Base(DeclarativeBase):
@@ -14,9 +19,30 @@ class Base(DeclarativeBase):
 
 
 def build_connect_args(url: str) -> dict[str, object]:
+    args: dict[str, object] = {}
+    if url.startswith("mysql"):
+        args["connect_timeout"] = 15
     if "tidbcloud.com" in url:
-        return {"ssl": ssl.create_default_context(cafile=certifi.where())}
-    return {}
+        args["ssl"] = ssl.create_default_context(cafile=certifi.where())
+    return args
+
+
+def _connect_with_retry(
+    connect_fn: Any,
+    cargs: tuple[Any, ...],
+    cparams: dict[str, Any],
+    *,
+    max_attempts: int = 3,
+    backoff_seconds: float = 0.5,
+) -> Any:
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return connect_fn(*cargs, **cparams)
+        except PyMySQLOperationalError as exc:
+            code = exc.args[0] if exc.args else None
+            if code not in _TRANSIENT_MYSQL_CODES or attempt >= max_attempts:
+                raise
+            time.sleep(backoff_seconds * attempt)
 
 
 def create_worker_engine(url: str | None = None) -> Engine:
@@ -27,7 +53,15 @@ def create_worker_engine(url: str | None = None) -> Engine:
     }
     if not db_url.startswith("sqlite"):
         kwargs["pool_recycle"] = 300
-    return create_engine(db_url, **kwargs)
+
+    db_engine = create_engine(db_url, **kwargs)
+    if db_url.startswith("mysql"):
+
+        @event.listens_for(db_engine, "do_connect")
+        def _do_connect(dialect: Any, _conn_rec: Any, cargs: Any, cparams: Any) -> Any:
+            return _connect_with_retry(dialect.connect, tuple(cargs), dict(cparams))
+
+    return db_engine
 
 
 engine = create_worker_engine()

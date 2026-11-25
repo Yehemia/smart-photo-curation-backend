@@ -4,7 +4,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 import apps.api.app.models  # noqa: F401
-from apps.api.app.core.database import Base
+from pymysql.err import OperationalError as PyMySQLOperationalError
+from apps.api.app.core.database import Base, _connect_with_retry
 from apps.api.app.models import (
     ExportJob,
     Face,
@@ -105,3 +106,17 @@ def test_model_relationships_and_cascade_delete() -> None:
         assert db.query(Prediction).count() == 0
         assert db.query(ProcessingJob).count() == 0
         assert db.query(ExportJob).count() == 0
+
+
+def test_connect_with_retry_handles_transient_mysql_wakeup() -> None:
+    attempts = 0
+
+    def flaky_connect() -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PyMySQLOperationalError(2013, "Lost connection to MySQL server during query")
+        return "conn-ok"
+
+    assert _connect_with_retry(flaky_connect, (), {}, max_attempts=3, backoff_seconds=0.0) == "conn-ok"
+    assert attempts == 3
