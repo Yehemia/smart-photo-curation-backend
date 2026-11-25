@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -212,10 +213,11 @@ def reprocess_photo(db: Session, photo_id: str, user_id: str) -> ReprocessRespon
         )
 
     job = photo_repository.create_processing_job(db, photo)
-    task_id = celery_client.enqueue_process_photo(photo_id=photo.id, job_id=job.id)
+    task_id = str(uuid.uuid4())
     job.task_id = task_id
     photo.processing_status = "queued"
     db.commit()
+    celery_client.enqueue_process_photo(photo_id=photo.id, job_id=job.id, task_id=task_id)
     return ReprocessResponse(
         photo_id=photo.id,
         job_id=job.id,

@@ -122,7 +122,7 @@ def test_upload_urls_validation_and_confirm_flow(
     enqueued: list[tuple[str, str]] = []
     monkeypatch.setattr(
         "apps.api.app.integrations.celery_client.enqueue_process_photo",
-        lambda photo_id, job_id: enqueued.append((photo_id, job_id)) or f"task-{photo_id}",
+        lambda photo_id, job_id, task_id=None: enqueued.append((photo_id, job_id)) or task_id or f"task-{photo_id}",
     )
 
     missing_confirm = client.post(

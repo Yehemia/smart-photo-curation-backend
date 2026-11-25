@@ -63,9 +63,9 @@ def create_export(db: Session, project_id: str, user_id: str) -> ExportJobRespon
         )
 
     job = export_repository.create_export_job(db, project.id, photo_count=keep_count)
-    celery_client.enqueue_export_zip(export_job_id=job.id)
     db.commit()
     db.refresh(job)
+    celery_client.enqueue_export_zip(export_job_id=job.id)
     return _to_response(job, project_name=project.name)
 
 

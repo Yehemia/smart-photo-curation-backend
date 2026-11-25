@@ -39,17 +39,19 @@ def get_celery_app() -> Celery:
     return app
 
 
-def enqueue_process_photo(photo_id: str, job_id: str) -> str:
+def enqueue_process_photo(photo_id: str, job_id: str, task_id: str | None = None) -> str:
     result = get_celery_app().send_task(
         "worker.process_photo",
         kwargs={"photo_id": photo_id, "job_id": job_id},
+        task_id=task_id,
     )
     return str(result.id)
 
 
-def enqueue_export_zip(export_job_id: str) -> str:
+def enqueue_export_zip(export_job_id: str, task_id: str | None = None) -> str:
     result = get_celery_app().send_task(
         "worker.create_export_zip",
         kwargs={"export_job_id": export_job_id},
+        task_id=task_id,
     )
     return str(result.id)

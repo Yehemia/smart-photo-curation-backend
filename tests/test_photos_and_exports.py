@@ -199,7 +199,7 @@ def test_gallery_filtering_detail_curation_and_reprocess(
     requeued: list[tuple[str, str]] = []
     monkeypatch.setattr(
         "apps.api.app.integrations.celery_client.enqueue_process_photo",
-        lambda photo_id, job_id: requeued.append((photo_id, job_id)) or "task-reprocess",
+        lambda photo_id, job_id, task_id=None: requeued.append((photo_id, job_id)) or task_id or "task-reprocess",
     )
     rep = client.post(f"/api/v1/photos/{p3.id}/reprocess", headers=headers_a)
     assert rep.status_code == 200
@@ -220,9 +220,17 @@ def test_export_jobs_lifecycle_and_permissions(
         lambda key, expires_in=900, download_filename=None: f"https://r2.test/{key}?dl={download_filename}",
     )
     enqueued_exports: list[str] = []
+
+    def fake_enqueue_export(export_job_id: str) -> str:
+        # Must already be committed so a separate worker DB session sees the row immediately
+        with Session(db_session.get_bind()) as worker_check_db:
+            assert worker_check_db.get(ExportJob, export_job_id) is not None
+        enqueued_exports.append(export_job_id)
+        return "task-exp"
+
     monkeypatch.setattr(
         "apps.api.app.integrations.celery_client.enqueue_export_zip",
-        lambda export_job_id: enqueued_exports.append(export_job_id) or "task-exp",
+        fake_enqueue_export,
     )
 
     headers_a, proj_1, _ = _setup_user_and_projects(client, "exporter@example.com")

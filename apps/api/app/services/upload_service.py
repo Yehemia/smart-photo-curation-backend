@@ -103,6 +103,7 @@ def confirm_batch_uploads(
 
     missing_in_storage: list[str] = []
     confirmed_items: list[ConfirmedPhotoItem] = []
+    pending_enqueues: list[tuple[str, str, str]] = []
 
     for pid in unique_ids:
         photo = photos_by_id[pid]
@@ -123,10 +124,11 @@ def confirm_batch_uploads(
             continue
 
         job = photo_repository.create_processing_job(db, photo)
-        task_id = celery_client.enqueue_process_photo(photo_id=photo.id, job_id=job.id)
+        task_id = str(uuid.uuid4())
         job.task_id = task_id
         photo.processing_status = "queued"
         photo.file_size = int(head.get("ContentLength", photo.file_size))
+        pending_enqueues.append((photo.id, job.id, task_id))
 
         confirmed_items.append(
             ConfirmedPhotoItem(
@@ -145,4 +147,7 @@ def confirm_batch_uploads(
         )
 
     db.commit()
+    for photo_id, job_id, task_id in pending_enqueues:
+        celery_client.enqueue_process_photo(photo_id=photo_id, job_id=job_id, task_id=task_id)
+
     return ConfirmUploadsResponse(confirmed=confirmed_items)
