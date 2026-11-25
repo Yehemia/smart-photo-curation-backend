@@ -13,6 +13,15 @@ dependencies = [
     "certifi>=2024.8.30",
     "boto3>=1.35.0",
     "pillow>=11.0.0",
+    "certifi>=2024.8.30",
+    "onnxruntime>=1.20.0",
+    "numpy>=1.26.0,<3.0.0",
+    "opencv-python-headless>=4.10.0.84",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
 ]
 
 [tool.uv]
