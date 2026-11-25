@@ -1,0 +1,272 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import datetime, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import apps.api.app.models  # noqa: F401
+from apps.api.app.core.database import Base, get_db
+from apps.api.app.models import ExportJob, Face, Photo, Prediction, ProcessingJob
+from apps.api.main import app
+
+
+@pytest.fixture()
+def db_session() -> Generator[Session, None, None]:
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_fk(dbapi_connection, _connection_record) -> None:  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    Base.metadata.create_all(engine)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    session = TestingSession()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture()
+def client(db_session: Session) -> Generator[TestClient, None, None]:
+    def _override_get_db() -> Generator[Session, None, None]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _setup_user_and_projects(client: TestClient, email: str) -> tuple[dict[str, str], str, str]:
+    reg = client.post("/api/v1/auth/register", json={"email": email, "password": "password123"})
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    p1 = client.post("/api/v1/projects", json={"name": "Wedding"}, headers=headers).json()["id"]
+    p2 = client.post("/api/v1/projects", json={"name": "Graduation"}, headers=headers).json()["id"]
+    return headers, p1, p2
+
+
+def test_gallery_filtering_detail_curation_and_reprocess(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "apps.api.app.integrations.r2.create_presigned_get_url",
+        lambda key, expires_in=900, download_filename=None: f"https://r2.test/{key}",
+    )
+
+    headers_a, proj_1, proj_2 = _setup_user_and_projects(client, "gallery@example.com")
+    headers_b, _, _ = _setup_user_and_projects(client, "intruder@example.com")
+
+    # Photo 1 in proj_1: 2 faces (Happy + Neutral), completed, keep, has thumbnail
+    p1 = Photo(
+        project_id=proj_1,
+        object_key=f"originals/{proj_1}/p1.jpg",
+        thumbnail_key="thumbnails/p1.webp",
+        filename="p1.jpg",
+        mime_type="image/jpeg",
+        file_size=1000,
+        width=1920,
+        height=1080,
+        processing_status="completed",
+        curation_status="keep",
+    )
+    # Photo 2 in proj_2: 0 faces, completed, pending, no thumbnail yet (fallback to object_key)
+    p2 = Photo(
+        project_id=proj_2,
+        object_key=f"originals/{proj_2}/p2.jpg",
+        thumbnail_key=None,
+        filename="p2.jpg",
+        mime_type="image/jpeg",
+        file_size=2000,
+        processing_status="completed",
+        curation_status="pending",
+    )
+    # Photo 3 in proj_1: failed, reject
+    p3 = Photo(
+        project_id=proj_1,
+        object_key=f"originals/{proj_1}/p3.jpg",
+        thumbnail_key=None,
+        filename="p3.jpg",
+        mime_type="image/jpeg",
+        file_size=3000,
+        processing_status="failed",
+        curation_status="reject",
+    )
+    db_session.add_all([p1, p2, p3])
+    db_session.flush()
+
+    f1 = Face(
+        photo_id=p1.id,
+        bbox_x=0.1,
+        bbox_y=0.1,
+        bbox_width=0.2,
+        bbox_height=0.2,
+        detection_confidence=0.98,
+        detector_version="fd-v1",
+    )
+    f2 = Face(
+        photo_id=p1.id,
+        bbox_x=0.5,
+        bbox_y=0.2,
+        bbox_width=0.2,
+        bbox_height=0.2,
+        detection_confidence=0.91,
+        detector_version="fd-v1",
+    )
+    db_session.add_all([f1, f2])
+    db_session.flush()
+    db_session.add_all(
+        [
+            Prediction(face_id=f1.id, predicted_label="Happy", confidence=0.95, classifier_version="ec-v1"),
+            Prediction(face_id=f2.id, predicted_label="Neutral", confidence=0.80, classifier_version="ec-v1"),
+            ProcessingJob(photo_id=p1.id, task_id="t1", status="completed", attempts=1),
+        ]
+    )
+    db_session.commit()
+
+    # Cross-project listing + pagination
+    all_photos = client.get("/api/v1/photos?page=1&page_size=2", headers=headers_a)
+    assert all_photos.status_code == 200
+    assert all_photos.json()["total"] == 3
+    assert all_photos.json()["total_pages"] == 2
+    assert len(all_photos.json()["items"]) == 2
+
+    # Filter by expression (case-insensitive) must not duplicate p1
+    happy = client.get("/api/v1/photos?expression=happy", headers=headers_a)
+    assert happy.status_code == 200
+    assert happy.json()["total"] == 1
+    assert happy.json()["items"][0]["id"] == p1.id
+    assert happy.json()["items"][0]["face_count"] == 2
+    assert happy.json()["items"][0]["top_expression"] == "Happy"
+    assert happy.json()["items"][0]["thumbnail_url"] == "https://r2.test/thumbnails/p1.webp"
+
+    # Invalid expression
+    assert client.get("/api/v1/photos?expression=excited", headers=headers_a).status_code == 422
+
+    # has_faces=false
+    no_faces = client.get("/api/v1/photos?has_faces=false&processing_status=completed", headers=headers_a)
+    assert no_faces.status_code == 200
+    assert no_faces.json()["total"] == 1
+    assert no_faces.json()["items"][0]["id"] == p2.id
+    assert no_faces.json()["items"][0]["thumbnail_url"] == f"https://r2.test/originals/{proj_2}/p2.jpg"
+
+    # Project-scoped endpoint
+    proj_1_photos = client.get(f"/api/v1/projects/{proj_1}/photos?curation_status=keep", headers=headers_a)
+    assert proj_1_photos.status_code == 200
+    assert proj_1_photos.json()["total"] == 1
+
+    # Photo detail & processing status + cross-user isolation
+    assert client.get(f"/api/v1/photos/{p1.id}", headers=headers_b).status_code == 403
+    detail = client.get(f"/api/v1/photos/{p1.id}", headers=headers_a)
+    assert detail.status_code == 200
+    assert detail.json()["original_url"] == f"https://r2.test/originals/{proj_1}/p1.jpg"
+    assert detail.json()["face_count"] == 2
+    assert detail.json()["latest_job"]["status"] == "completed"
+
+    proc = client.get(f"/api/v1/photos/{p1.id}/processing", headers=headers_a)
+    assert proc.status_code == 200
+    assert proc.json()["processing_status"] == "completed"
+    assert len(proc.json()["jobs"]) == 1
+
+    # Curation update
+    cur = client.patch(
+        f"/api/v1/photos/{p2.id}/curation",
+        json={"curation_status": "keep"},
+        headers=headers_a,
+    )
+    assert cur.status_code == 200
+    assert cur.json()["curation_status"] == "keep"
+
+    # Reprocess enqueue
+    requeued: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "apps.api.app.integrations.celery_client.enqueue_process_photo",
+        lambda photo_id, job_id: requeued.append((photo_id, job_id)) or "task-reprocess",
+    )
+    rep = client.post(f"/api/v1/photos/{p3.id}/reprocess", headers=headers_a)
+    assert rep.status_code == 200
+    assert rep.json()["processing_status"] == "queued"
+    assert len(requeued) == 1
+
+    # Cannot reprocess while already queued
+    assert client.post(f"/api/v1/photos/{p3.id}/reprocess", headers=headers_a).status_code == 409
+
+
+def test_export_jobs_lifecycle_and_permissions(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "apps.api.app.integrations.r2.create_presigned_get_url",
+        lambda key, expires_in=900, download_filename=None: f"https://r2.test/{key}?dl={download_filename}",
+    )
+    enqueued_exports: list[str] = []
+    monkeypatch.setattr(
+        "apps.api.app.integrations.celery_client.enqueue_export_zip",
+        lambda export_job_id: enqueued_exports.append(export_job_id) or "task-exp",
+    )
+
+    headers_a, proj_1, _ = _setup_user_and_projects(client, "exporter@example.com")
+    headers_b, _, _ = _setup_user_and_projects(client, "other_exp@example.com")
+
+    # Project without any keep photos cannot export
+    empty_exp = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers_a)
+    assert empty_exp.status_code == 400
+    assert enqueued_exports == []
+
+    keep_photo = Photo(
+        project_id=proj_1,
+        object_key=f"originals/{proj_1}/k1.jpg",
+        filename="k1.jpg",
+        mime_type="image/jpeg",
+        file_size=500,
+        processing_status="completed",
+        curation_status="keep",
+    )
+    db_session.add(keep_photo)
+    db_session.commit()
+
+    created = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers_a)
+    assert created.status_code == 201
+    exp_id = created.json()["id"]
+    assert created.json()["status"] == "queued"
+    assert created.json()["project_name"] == "Wedding"
+    assert enqueued_exports == [exp_id]
+
+    # Listing & cross-user isolation
+    assert len(client.get(f"/api/v1/exports?project_id={proj_1}", headers=headers_a).json()) == 1
+    assert client.get("/api/v1/exports", headers=headers_b).json() == []
+    assert client.get(f"/api/v1/exports/{exp_id}", headers=headers_b).status_code == 403
+
+    # Cannot download while queued
+    assert client.get(f"/api/v1/exports/{exp_id}/download", headers=headers_a).status_code == 409
+
+    # Mark completed as worker would
+    job = db_session.get(ExportJob, exp_id)
+    assert job is not None
+    job.status = "completed"
+    job.object_key = f"exports/{proj_1}/{exp_id}.zip"
+    job.completed_at = datetime.now(timezone.utc)
+    db_session.commit()
+
+    dl = client.get(f"/api/v1/exports/{exp_id}/download", headers=headers_a)
+    assert dl.status_code == 200
+    assert f"exports/{proj_1}/{exp_id}.zip" in dl.json()["download_url"]
+    assert "Wedding-keep.zip" in dl.json()["download_url"]

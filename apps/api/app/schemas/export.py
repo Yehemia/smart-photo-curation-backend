@@ -1,0 +1,23 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+
+
+class ExportJobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    project_id: str
+    project_name: str
+    status: str
+    object_key: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class ExportDownloadResponse(BaseModel):
+    export_id: str
+    download_url: str
+    expires_in: int
