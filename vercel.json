@@ -1,5 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "apps/api/main.py": {
+      "excludeFiles": "{apps/worker/**,tests/**,docs/**,scripts/**}"
+    }
+  },
   "daemons": {
     "celery-worker": {
       "root": "apps/worker/",
