@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 import apps.api.app.models  # noqa: F401
 from apps.api.app.core.database import Base, get_db
+from apps.api.app.integrations.celery_client import normalize_broker_url
 from apps.api.app.models import Photo, ProcessingJob
 from apps.api.main import app
 
@@ -161,3 +162,15 @@ def test_upload_urls_validation_and_confirm_flow(
     )
     assert reconfirm.status_code == 200
     assert len(enqueued) == 2
+
+
+def test_normalize_upstash_rediss_broker_url() -> None:
+    assert (
+        normalize_broker_url("rediss://default:pass@example.upstash.io:6379")
+        == "rediss://default:pass@example.upstash.io:6379?ssl_cert_reqs=CERT_REQUIRED"
+    )
+    assert (
+        normalize_broker_url("rediss://default:pass@example.upstash.io:6379?ssl_cert_reqs=required")
+        == "rediss://default:pass@example.upstash.io:6379?ssl_cert_reqs=required"
+    )
+    assert normalize_broker_url("redis://localhost:6379/0") == "redis://localhost:6379/0"
