@@ -1,0 +1,56 @@
+{
+  "model_name": "RetinaFace / SCRFD (InsightFace buffalo_sc)",
+  "model_key": "retinaface",
+  "benchmark_top_mAP50_key": "retinaface",
+  "model_version": "1.0.0",
+  "artifact_file": "face_detector.onnx",
+  "onnx_verified_cpu": true,
+  "exported_at_utc": "2026-11-25T16:20:51.541351+00:00",
+  "input_spec": {
+    "input_name": "input.1",
+    "input_shape": [
+      1,
+      3,
+      1,
+      1
+    ],
+    "color_mode": "bgr_insightface",
+    "recommended_size": [
+      640,
+      640
+    ]
+  },
+  "output_contract": {
+    "bbox_format": "xyxy_pixel_coordinates",
+    "output_names": [
+      "443",
+      "468",
+      "493",
+      "446",
+      "471",
+      "496",
+      "449",
+      "474",
+      "499"
+    ],
+    "fields": [
+      "x1",
+      "y1",
+      "x2",
+      "y2",
+      "confidence"
+    ],
+    "confidence_threshold": 0.25,
+    "iou_nms_threshold": 0.5
+  },
+  "evaluation_metrics": {
+    "dataset": "WIDER FACE Validation Subset (300 images)",
+    "precision": 0.713385,
+    "recall": 0.641518,
+    "mAP_50": 0.625396,
+    "mAP_50_95": 0.357957,
+    "cpu_inference_time_ms_pipeline": 25.95,
+    "cpu_inference_time_ms_onnx_tensor": 0.58,
+    "onnx_model_size_mb": 2.4079
+  }
+}
