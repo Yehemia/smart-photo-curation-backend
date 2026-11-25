@@ -6,12 +6,14 @@ Run from repository root:
 
 from __future__ import annotations
 
+import ssl
 import sys
 import uuid
 from dataclasses import dataclass
 from typing import Callable
 
 import boto3
+import certifi
 import httpx
 import redis
 from botocore.config import Config
@@ -46,25 +48,33 @@ def _is_placeholder(value: str) -> bool:
     return any(marker in v for marker in markers)
 
 
+def normalize_database_url(url: str) -> str:
+    cleaned = url.strip()
+    if cleaned.startswith("mysql://"):
+        return "mysql+pymysql://" + cleaned[len("mysql://"):]
+    return cleaned
+
+
 def check_database(settings: ConnectionSettings) -> CheckResult:
-    url = settings.database_url.strip()
-    if _is_placeholder(url):
+    raw_url = settings.database_url.strip()
+    if _is_placeholder(raw_url):
         return CheckResult(
             "Database (TiDB)",
             False,
             "DATABASE_URL belum diisi atau masih placeholder di .env",
         )
 
-    if url.startswith(("mysql://", "mysql+")):
+    if raw_url.startswith(("postgres://", "postgresql://", "postgresql+")):
         return CheckResult(
             "Database (TiDB)",
             False,
-            "DATABASE_URL memakai protokol MySQL. Jika instance TiDB kamu MySQL-compatible (bukan PostgreSQL-compatible), kita perlu driver pymysql.",
+            "DATABASE_URL memakai protokol PostgreSQL. Proyek ini menggunakan TiDB Cloud MySQL-compatible (mysql+pymysql://...).",
         )
 
-    connect_args: dict[str, str] = {}
-    if "tidbcloud.com" in url and "sslmode=" not in url:
-        connect_args["sslmode"] = "require"
+    url = normalize_database_url(raw_url)
+    connect_args: dict[str, object] = {}
+    if "tidbcloud.com" in url:
+        connect_args["ssl"] = ssl.create_default_context(cafile=certifi.where())
 
     engine = None
     try:
@@ -79,11 +89,7 @@ def check_database(settings: ConnectionSettings) -> CheckResult:
             version = conn.execute(text("SELECT version()")).scalar_one_or_none()
         return CheckResult("Database (TiDB)", True, f"Connected ({version})")
     except Exception as exc:  # noqa: BLE001
-        hint = ""
-        msg = str(exc)
-        if "4000" in url and ("protocol" in msg.lower() or "ssl" in msg.lower() or "server closed" in msg.lower()):
-            hint = " | Hint: cek apakah instance TiDB Cloud-mu tipe PostgreSQL-compatible atau MySQL-compatible."
-        return CheckResult("Database (TiDB)", False, f"{type(exc).__name__}: {msg}{hint}")
+        return CheckResult("Database (TiDB)", False, f"{type(exc).__name__}: {exc}")
     finally:
         if engine is not None:
             engine.dispose()

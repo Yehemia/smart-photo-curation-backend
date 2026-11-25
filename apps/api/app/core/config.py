@@ -6,7 +6,7 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     cors_origins: str = "http://localhost:3000"
-    database_url: str = "postgresql+psycopg://user:password@localhost:5432/smart_photo_curation"
+    database_url: str = "mysql+pymysql://user:password@localhost:4000/smart_photo_curation"
     redis_url: str = "redis://localhost:6379/0"
 
     @property
