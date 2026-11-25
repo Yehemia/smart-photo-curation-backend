@@ -165,6 +165,8 @@ def test_upload_urls_validation_and_confirm_flow(
 
 
 def test_normalize_upstash_rediss_broker_url() -> None:
+    import kombu.transport.redis  # noqa: F401
+
     assert (
         normalize_broker_url("rediss://default:pass@example.upstash.io:6379")
         == "rediss://default:pass@example.upstash.io:6379?ssl_cert_reqs=CERT_REQUIRED"
