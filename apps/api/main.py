@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from apps.api.app.api.auth import router as auth_router
 from apps.api.app.api.health import router as health_router
 from apps.api.app.api.projects import router as projects_router
+from apps.api.app.api.uploads import router as uploads_router
 from apps.api.app.core.config import settings
 
 app = FastAPI(
@@ -22,6 +23,7 @@ app.add_middleware(
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(projects_router, prefix="/api/v1")
+app.include_router(uploads_router, prefix="/api/v1")
 
 
 @app.get("/")
