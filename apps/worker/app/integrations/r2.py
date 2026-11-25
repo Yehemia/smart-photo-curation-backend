@@ -28,6 +28,15 @@ def download_bytes(key: str) -> bytes:
     return bytes(response["Body"].read())
 
 
+def download_file(key: str, dest_path: str) -> None:
+    client = get_r2_client()
+    client.download_file(
+        Bucket=settings.r2_bucket_name.strip(),
+        Key=key,
+        Filename=dest_path,
+    )
+
+
 def upload_bytes(key: str, data: bytes, content_type: str) -> None:
     client = get_r2_client()
     client.put_object(

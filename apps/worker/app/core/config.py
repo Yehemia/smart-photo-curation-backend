@@ -21,6 +21,7 @@ class WorkerSettings(BaseSettings):
 
     # Worker & ML settings
     models_dir: Path = _DEFAULT_MODELS_DIR
+    models_r2_prefix: str = "models"
     thumbnail_max_size: int = 512
     thumbnail_quality: int = 80
     max_task_retries: int = 3

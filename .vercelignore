@@ -9,3 +9,5 @@ apps/worker/.venv/
 tests/
 docs/
 scripts/
+*.onnx
+*.onnx.data

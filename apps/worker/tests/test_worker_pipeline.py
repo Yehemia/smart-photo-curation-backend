@@ -19,7 +19,7 @@ if str(WORKER_ROOT) not in sys.path:
 from app.integrations.db import Base  # noqa: E402
 from app.ml.classifier import classify_faces  # noqa: E402
 from app.ml.detector import DetectedFace, detect_faces  # noqa: E402
-from app.ml.model_loader import get_model_bundle  # noqa: E402
+from app.ml.model_loader import ensure_model_file, get_model_bundle  # noqa: E402
 from app.models import ExportJob, Face, Photo, Prediction, ProcessingJob  # noqa: E402
 from app.services.thumbnail_service import (  # noqa: E402
     PermanentProcessingError,
@@ -269,3 +269,29 @@ def test_export_zip_bundles_keep_originals_and_handles_duplicate_names(
         job = db.get(ExportJob, "exp1")
         assert job.status == "completed"
         assert job.object_key == zip_key
+
+
+def test_ensure_model_file_downloads_from_r2_when_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ml import model_loader
+
+    downloaded: list[tuple[str, str]] = []
+
+    def fake_download(key: str, dest_path: str) -> None:
+        downloaded.append((key, dest_path))
+        Path(dest_path).write_bytes(b"onnx-bytes")
+
+    monkeypatch.setattr(model_loader.r2, "download_file", fake_download)
+
+    missing_path = tmp_path / "expression_classifier.onnx"
+    resolved = ensure_model_file(missing_path, r2_prefix="models")
+    assert resolved == missing_path
+    assert missing_path.read_bytes() == b"onnx-bytes"
+    assert len(downloaded) == 1
+    assert downloaded[0][0] == "models/expression_classifier.onnx"
+
+    # Second call uses cached local file without hitting R2 again
+    assert ensure_model_file(missing_path, r2_prefix="models") == missing_path
+    assert len(downloaded) == 1
