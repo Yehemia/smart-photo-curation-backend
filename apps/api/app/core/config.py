@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     # Upload limits
     max_upload_file_size_mb: int = 25
 
+    # Rate limiting & background job timeouts
+    rate_limit_enabled: bool = True
+    export_job_timeout_seconds: int = 300
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

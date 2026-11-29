@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from apps.api.app.core.database import get_db
+from apps.api.app.core.rate_limit import rate_limit_by_user
 from apps.api.app.core.security import get_current_user
 from apps.api.app.models.user import User
 from apps.api.app.schemas.photo import (
@@ -101,7 +102,11 @@ def update_photo_curation(
     return photo_service.update_curation_status(db, photo_id, current_user.id, payload)
 
 
-@router.post("/photos/{photo_id}/reprocess", response_model=ReprocessResponse)
+@router.post(
+    "/photos/{photo_id}/reprocess",
+    response_model=ReprocessResponse,
+    dependencies=[Depends(rate_limit_by_user("photo_reprocess", limit=15, window_seconds=60))],
+)
 def reprocess_photo(
     photo_id: str,
     db: Session = Depends(get_db),
