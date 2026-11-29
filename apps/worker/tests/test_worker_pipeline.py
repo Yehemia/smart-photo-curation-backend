@@ -296,3 +296,53 @@ def test_ensure_model_file_downloads_from_r2_when_missing(
     # Second call uses cached local file without hitting R2 again
     assert ensure_model_file(missing_path, r2_prefix="models") == missing_path
     assert len(downloaded) == 1
+
+
+def test_export_zip_permanent_missing_r2_records_error_message(
+    worker_db,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from botocore.exceptions import ClientError
+
+    def missing_download(key: str) -> bytes:
+        raise ClientError(
+            {"Error": {"Code": "NoSuchKey", "Message": "Not Found"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+            "GetObject",
+        )
+
+    monkeypatch.setattr(export_zip.r2, "download_bytes", missing_download)
+
+    with worker_db() as db:
+        db.add_all(
+            [
+                Photo(
+                    id="missing1",
+                    project_id="proj_err",
+                    object_key="originals/proj_err/missing1.jpg",
+                    filename="missing_photo.jpg",
+                    mime_type="image/jpeg",
+                    file_size=100,
+                    curation_status="keep",
+                    processing_status="completed",
+                ),
+                ExportJob(id="exp_err", project_id="proj_err", status="queued"),
+            ]
+        )
+        db.commit()
+
+    res = export_zip.create_export_zip.run("exp_err")
+    assert res["status"] == "failed"
+    assert "missing_photo.jpg" in str(res["error"])
+
+    with worker_db() as db:
+        job = db.get(ExportJob, "exp_err")
+        assert job is not None
+        assert job.status == "failed"
+        assert job.error_message is not None
+        assert "missing_photo.jpg" in job.error_message
+        assert job.completed_at is not None
+
+    # Already-failed job must be skipped instead of revived
+    skipped = export_zip.run_create_export_zip("exp_err")
+    assert skipped["status"] == "failed"
+    assert skipped["skipped"] is True

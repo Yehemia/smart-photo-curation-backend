@@ -14,6 +14,7 @@ class ExportJobResponse(BaseModel):
     status: str
     photo_count: int | None = None
     object_key: str | None
+    error_message: str | None = None
     created_at: datetime
     completed_at: datetime | None
 

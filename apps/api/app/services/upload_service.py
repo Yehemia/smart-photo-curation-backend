@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -8,6 +10,7 @@ from sqlalchemy.orm import Session
 from apps.api.app.core.config import settings
 from apps.api.app.integrations import celery_client, r2
 from apps.api.app.models.photo import Photo
+from apps.api.app.models.processing_job import ProcessingJob
 from apps.api.app.repositories import photo_repository
 from apps.api.app.schemas.upload import (
     ALLOWED_MIME_EXTENSIONS,
@@ -19,6 +22,8 @@ from apps.api.app.schemas.upload import (
     PresignedUploadItem,
 )
 from apps.api.app.services import project_service
+
+logger = logging.getLogger(__name__)
 
 _PRESIGN_EXPIRES_IN = 900
 
@@ -103,7 +108,7 @@ def confirm_batch_uploads(
 
     missing_in_storage: list[str] = []
     confirmed_items: list[ConfirmedPhotoItem] = []
-    pending_enqueues: list[tuple[str, str, str]] = []
+    pending_enqueues: list[tuple[Photo, ProcessingJob, str]] = []
 
     for pid in unique_ids:
         photo = photos_by_id[pid]
@@ -128,7 +133,7 @@ def confirm_batch_uploads(
         job.task_id = task_id
         photo.processing_status = "queued"
         photo.file_size = int(head.get("ContentLength", photo.file_size))
-        pending_enqueues.append((photo.id, job.id, task_id))
+        pending_enqueues.append((photo, job, task_id))
 
         confirmed_items.append(
             ConfirmedPhotoItem(
@@ -147,7 +152,22 @@ def confirm_batch_uploads(
         )
 
     db.commit()
-    for photo_id, job_id, task_id in pending_enqueues:
-        celery_client.enqueue_process_photo(photo_id=photo_id, job_id=job_id, task_id=task_id)
+    for idx, (photo, job, task_id) in enumerate(pending_enqueues):
+        try:
+            celery_client.enqueue_process_photo(photo_id=photo.id, job_id=job.id, task_id=task_id)
+        except Exception as exc:
+            logger.exception("Failed to enqueue processing job %s for photo %s", job.id, photo.id)
+            now = datetime.now(timezone.utc)
+            error_msg = "Failed to queue photo processing: background queue is unavailable. Please try again later."
+            for rem_photo, rem_job, _ in pending_enqueues[idx:]:
+                rem_photo.processing_status = "failed"
+                rem_job.status = "failed"
+                rem_job.error_message = error_msg
+                rem_job.completed_at = now
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=error_msg,
+            ) from exc
 
     return ConfirmUploadsResponse(confirmed=confirmed_items)

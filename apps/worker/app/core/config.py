@@ -25,6 +25,8 @@ class WorkerSettings(BaseSettings):
     thumbnail_max_size: int = 512
     thumbnail_quality: int = 80
     max_task_retries: int = 3
+    export_task_soft_time_limit: int = 240
+    export_task_time_limit: int = 300
 
     @property
     def sqlalchemy_database_url(self) -> str:

@@ -118,6 +118,7 @@ class ExportJob(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
     photo_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

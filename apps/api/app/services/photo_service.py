@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import logging
 import math
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -26,6 +28,8 @@ from apps.api.app.schemas.photo import (
     normalize_expression_label,
 )
 from apps.api.app.services import project_service
+
+logger = logging.getLogger(__name__)
 
 
 def _get_owned_photo(db: Session, photo_id: str, user_id: str) -> Photo:
@@ -217,7 +221,20 @@ def reprocess_photo(db: Session, photo_id: str, user_id: str) -> ReprocessRespon
     job.task_id = task_id
     photo.processing_status = "queued"
     db.commit()
-    celery_client.enqueue_process_photo(photo_id=photo.id, job_id=job.id, task_id=task_id)
+    try:
+        celery_client.enqueue_process_photo(photo_id=photo.id, job_id=job.id, task_id=task_id)
+    except Exception as exc:
+        logger.exception("Failed to enqueue reprocess job %s for photo %s", job.id, photo.id)
+        now = datetime.now(timezone.utc)
+        photo.processing_status = "failed"
+        job.status = "failed"
+        job.error_message = "Failed to queue photo processing: background queue is unavailable. Please try again later."
+        job.completed_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=job.error_message,
+        ) from exc
     return ReprocessResponse(
         photo_id=photo.id,
         job_id=job.id,

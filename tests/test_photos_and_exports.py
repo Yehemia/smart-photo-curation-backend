@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -299,3 +299,141 @@ def test_export_jobs_lifecycle_and_permissions(
     db_session.commit()
     exports_after = client.get(f"/api/v1/exports?project_id={proj_1}", headers=headers_a).json()
     assert exports_after[0]["photo_count"] == 1
+
+
+def test_export_failure_stale_timeout_duplicate_and_enqueue_error(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers, proj_1, _ = _setup_user_and_projects(client, "export_errors@example.com")
+    db_session.add(
+        Photo(
+            project_id=proj_1,
+            object_key=f"originals/{proj_1}/k1.jpg",
+            filename="k1.jpg",
+            mime_type="image/jpeg",
+            file_size=500,
+            processing_status="completed",
+            curation_status="keep",
+        )
+    )
+    db_session.commit()
+
+    # 1. Enqueue failure must fail immediately (503) and mark job failed instead of stuck queued
+    def broken_enqueue(export_job_id: str) -> str:
+        raise RuntimeError("Redis broker unreachable")
+
+    monkeypatch.setattr("apps.api.app.integrations.celery_client.enqueue_export_zip", broken_enqueue)
+    failed_create = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers)
+    assert failed_create.status_code == 503
+    assert "unavailable" in failed_create.json()["detail"].lower()
+
+    listed = client.get(f"/api/v1/exports?project_id={proj_1}", headers=headers).json()
+    assert len(listed) == 1
+    assert listed[0]["status"] == "failed"
+    assert listed[0]["error_message"] is not None
+    assert listed[0]["completed_at"] is not None
+
+    # Download on failed job returns 409 with the actual failure message
+    dl_failed = client.get(f"/api/v1/exports/{listed[0]['id']}/download", headers=headers)
+    assert dl_failed.status_code == 409
+    assert dl_failed.json()["detail"] == listed[0]["error_message"]
+
+    # 2. Normal enqueue succeeds; concurrent duplicate export for same project is blocked (409)
+    enqueued: list[str] = []
+    monkeypatch.setattr(
+        "apps.api.app.integrations.celery_client.enqueue_export_zip",
+        lambda export_job_id: enqueued.append(export_job_id) or "task-ok",
+    )
+    created = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers)
+    assert created.status_code == 201
+    active_id = created.json()["id"]
+
+    dup = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers)
+    assert dup.status_code == 409
+    assert "already in progress" in dup.json()["detail"].lower()
+
+    # 3. Stale queued/processing job auto-transitions to failed on read & allows retry
+    stale_job = db_session.get(ExportJob, active_id)
+    assert stale_job is not None
+    stale_job.created_at = datetime.now(timezone.utc) - timedelta(seconds=600)
+    db_session.commit()
+
+    fetched = client.get(f"/api/v1/exports/{active_id}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "failed"
+    assert "timed out" in fetched.json()["error_message"].lower()
+
+    retry_created = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers)
+    assert retry_created.status_code == 201
+    assert len(enqueued) == 2
+
+
+def test_rate_limiting_and_reprocess_enqueue_failure(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers, proj_1, _ = _setup_user_and_projects(client, "ratelimit@example.com")
+    photo = Photo(
+        project_id=proj_1,
+        object_key=f"originals/{proj_1}/p1.jpg",
+        filename="p1.jpg",
+        mime_type="image/jpeg",
+        file_size=500,
+        processing_status="failed",
+        curation_status="keep",
+    )
+    db_session.add(photo)
+    db_session.commit()
+
+    # Reprocess enqueue failure marks photo + job failed and returns 503
+    def broken_photo_enqueue(photo_id: str, job_id: str, task_id: str | None = None) -> str:
+        raise RuntimeError("Redis down")
+
+    monkeypatch.setattr("apps.api.app.integrations.celery_client.enqueue_process_photo", broken_photo_enqueue)
+    rep = client.post(f"/api/v1/photos/{photo.id}/reprocess", headers=headers)
+    assert rep.status_code == 503
+    db_session.refresh(photo)
+    assert photo.processing_status == "failed"
+    latest_job = db_session.query(ProcessingJob).filter_by(photo_id=photo.id).first()
+    assert latest_job is not None and latest_job.status == "failed"
+    assert latest_job.error_message is not None
+
+    # User-scoped rate limit on POST /exports (5/min): 6th call returns 429 + Retry-After
+    monkeypatch.setattr(
+        "apps.api.app.integrations.celery_client.enqueue_export_zip",
+        lambda export_job_id: "task-exp",
+    )
+    for _ in range(5):
+        resp = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers)
+        assert resp.status_code in {201, 409}
+
+    limited = client.post(f"/api/v1/projects/{proj_1}/exports", headers=headers)
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert "too many requests" in limited.json()["detail"].lower()
+
+    # IP-scoped rate limit on POST /auth/login (20/min) isolates different IPs
+    for _ in range(20):
+        resp = client.post(
+            "/api/v1/auth/login",
+            json={"email": "ratelimit@example.com", "password": "wrong"},
+            headers={"X-Forwarded-For": "203.0.113.10"},
+        )
+        assert resp.status_code == 401
+
+    ip_limited = client.post(
+        "/api/v1/auth/login",
+        json={"email": "ratelimit@example.com", "password": "wrong"},
+        headers={"X-Forwarded-For": "203.0.113.10"},
+    )
+    assert ip_limited.status_code == 429
+
+    other_ip = client.post(
+        "/api/v1/auth/login",
+        json={"email": "ratelimit@example.com", "password": "wrong"},
+        headers={"X-Forwarded-For": "203.0.113.11"},
+    )
+    assert other_ip.status_code == 401

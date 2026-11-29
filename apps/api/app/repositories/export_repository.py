@@ -39,3 +39,15 @@ def create_export_job(db: Session, project_id: str, photo_count: int | None = No
     db.add(job)
     db.flush()
     return job
+
+
+def list_active_export_jobs_for_project(db: Session, project_id: str) -> list[ExportJob]:
+    stmt = (
+        select(ExportJob)
+        .where(
+            ExportJob.project_id == project_id,
+            ExportJob.status.in_(("queued", "processing")),
+        )
+        .order_by(ExportJob.created_at.desc())
+    )
+    return list(db.scalars(stmt).all())
