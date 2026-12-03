@@ -63,7 +63,7 @@ def worker_db(monkeypatch: pytest.MonkeyPatch):
 def test_real_onnx_models_load_and_run_cpu() -> None:
     bundle = get_model_bundle()
     assert bundle.detector_version == "retinaface-v1.0.0"
-    assert bundle.classifier_version == "exp17_cross_paradigm_meta_ensemble-v1.1.0"
+    assert bundle.classifier_version == "exp17_pure_fer2013_meta_ensemble-v1.1.0"
     assert set(bundle.id_to_label.values()) == {
         "Angry",
         "Disgust",

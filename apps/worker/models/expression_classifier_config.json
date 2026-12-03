@@ -1,20 +1,20 @@
 {
-  "model_name": "Exp 17: Cross-Paradigm Meta-Ensemble (9 Models)",
-  "model_key": "exp17_cross_paradigm_meta_ensemble",
+  "model_name": "4A.20: Exp 17 Pure FER-2013 Meta-Ensemble (8 Models, 0% FANE)",
+  "model_key": "exp17_pure_fer2013_meta_ensemble",
   "model_version": "1.1.0",
   "framework": "pytorch",
-  "architecture": "CrossParadigmMetaEnsemble(tuned_cnn_fane, tuned_cnn_pure, exp9_res_coord_cosine, exp10_resnet18_fer48, exp11_hardpair_fp_net, exp13_liu_vgg_attention_sgd, exp14_shylaja_resnet_transformer, exp15_kamline_mobilenetv3_dka_ranger, exp16_facial_region_cross_attn) + Val-Prior Calibration + TTA",
+  "architecture": "CrossParadigmMetaEnsemblePure(8 Models, 0% FANE) + Val-Prior Calibration + 2-View HFlip",
   "artifact_file": "expression_classifier.onnx",
   "labels_file": "labels.json",
-  "trained_at_utc": "2026-11-25T16:10:20.174514+00:00",
-  "exported_at_utc": "2026-11-25T16:20:49.444664+00:00",
+  "trained_at_utc": "2026-11-28T13:33:46+00:00",
+  "exported_at_utc": "2026-11-30T02:23:12.376249+00:00",
   "dataset": {
     "primary_dataset": "FER-2013",
-    "train_samples_final": 24252,
+    "train_samples_final": 22967,
     "val_samples_pure_fer2013": 5742,
     "test_samples_pure_fer2013": 7178,
-    "use_fane_disgust_train_only": true,
-    "fane_disgust_injected_samples": 1285
+    "use_fane_disgust_train_only": false,
+    "fane_disgust_injected_samples": 0
   },
   "preprocessing": {
     "input_shape": [
@@ -63,73 +63,66 @@
     "class_weight_mode": "smoothed"
   },
   "evaluation_metrics_test": {
-    "accuracy": 0.729172,
-    "top2_accuracy": 0.869044,
-    "macro_precision": 0.73033,
-    "macro_recall": 0.707808,
-    "macro_f1": 0.716981,
-    "weighted_f1": 0.727992,
-    "cpu_inference_time_ms_native": 163.3797,
-    "cpu_inference_time_ms_onnx_b1": 227.8987,
-    "cpu_inference_time_ms_onnx_b16_per_img": 161.7586,
-    "checkpoint_size_mb": 293.182,
-    "onnx_model_size_mb": 293.0264,
-    "onnx_verification_max_abs_diff": 3.4e-07,
+    "accuracy": 0.7289,
+    "top2_accuracy": 0.8706,
+    "macro_precision": 0.7419,
+    "macro_recall": 0.7108,
+    "macro_f1": 0.7222,
+    "weighted_f1": 0.7281,
+    "cpu_inference_time_ms_native": 478.35,
+    "cpu_inference_time_ms_onnx_b1": 199.3058,
+    "cpu_inference_time_ms_onnx_b16_per_img": 140.0556,
+    "checkpoint_size_mb": 290.7161,
+    "onnx_model_size_mb": 290.5266,
+    "onnx_verification_max_abs_diff": 3.9e-07,
     "per_class": [
       {
-        "label_id": 0,
         "class_name": "Angry",
-        "precision": 0.668081,
-        "recall": 0.65762,
-        "f1_score": 0.662809,
+        "precision": 0.6619,
+        "recall": 0.6743,
+        "f1_score": 0.668,
         "support": 958
       },
       {
-        "label_id": 1,
         "class_name": "Disgust",
-        "precision": 0.804348,
-        "recall": 0.666667,
-        "f1_score": 0.729064,
+        "precision": 0.8824,
+        "recall": 0.6757,
+        "f1_score": 0.7653,
         "support": 111
       },
       {
-        "label_id": 2,
         "class_name": "Fear",
-        "precision": 0.644028,
-        "recall": 0.537109,
-        "f1_score": 0.585729,
+        "precision": 0.6569,
+        "recall": 0.5273,
+        "f1_score": 0.585,
         "support": 1024
       },
       {
-        "label_id": 3,
         "class_name": "Happy",
-        "precision": 0.892797,
-        "recall": 0.901353,
-        "f1_score": 0.897055,
+        "precision": 0.9102,
+        "recall": 0.8861,
+        "f1_score": 0.898,
         "support": 1774
       },
       {
-        "label_id": 4,
         "class_name": "Neutral",
-        "precision": 0.650106,
-        "recall": 0.742903,
-        "f1_score": 0.693414,
+        "precision": 0.625,
+        "recall": 0.7705,
+        "f1_score": 0.6902,
         "support": 1233
       },
       {
-        "label_id": 5,
         "class_name": "Sad",
-        "precision": 0.612853,
-        "recall": 0.627105,
-        "f1_score": 0.619897,
+        "precision": 0.6182,
+        "recall": 0.6038,
+        "f1_score": 0.611,
         "support": 1247
       },
       {
-        "label_id": 6,
         "class_name": "Surprise",
-        "precision": 0.840098,
-        "recall": 0.821901,
-        "f1_score": 0.8309,
+        "precision": 0.8386,
+        "recall": 0.8375,
+        "f1_score": 0.838,
         "support": 831
       }
     ]
